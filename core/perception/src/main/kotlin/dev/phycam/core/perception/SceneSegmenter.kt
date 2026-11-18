@@ -22,13 +22,10 @@ class Segmentation(val width: Int, val height: Int, val labels: ByteArray, val n
 /** Labels walls, floors, stairs, railings, trees, sky and 144 other ADE20K classes in a frame. */
 class SceneSegmenter(context: Context) : AutoCloseable {
     private val names = context.assets.open(LABELS).bufferedReader().readLines()
-    var usesGpu = true
-        private set
     private val model: CompiledModel = try {
         CompiledModel.create(context.assets, MODEL, CompiledModel.Options(Accelerator.GPU))
     } catch (e: LiteRtException) {
         Log.w(TAG, "GPU unavailable, using CPU", e)
-        usesGpu = false
         CompiledModel.create(context.assets, MODEL, CompiledModel.Options(Accelerator.CPU))
     }
     private val inputs = model.createInputBuffers()

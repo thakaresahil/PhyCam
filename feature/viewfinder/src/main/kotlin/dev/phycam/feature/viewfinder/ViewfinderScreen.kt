@@ -57,6 +57,7 @@ import dev.phycam.core.perception.SceneSegmenter
 import dev.phycam.core.perception.toUprightBitmap
 import dev.phycam.core.sensors.orientationFlow
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val SEGMENT_INTERVAL_NANOS = 500_000_000L
 
@@ -110,8 +111,13 @@ private fun CameraWithOverlay(modifier: Modifier) {
 
     DisposableEffect(lifecycleOwner) {
         val executor = Executors.newSingleThreadExecutor()
+        val sceneExecutor = Executors.newSingleThreadExecutor()
+        // Load both models at once on their own threads; GPU compilation takes seconds on first start.
         val detector = lazy { PoseDetector(context) }
         val segmenter = lazy { SceneSegmenter(context) }
+        executor.execute { detector.value }
+        sceneExecutor.execute { segmenter.value }
+        val sceneBusy = AtomicBoolean(false)
         var lastSegmentNanos = 0L
         bindBackCamera(
             context, lifecycleOwner, previewView, executor,
@@ -121,13 +127,17 @@ private fun CameraWithOverlay(modifier: Modifier) {
                     val start = System.nanoTime()
                     val result = detector.value.detect(upright, it.imageInfo.timestamp)
                     inferenceMs = (System.nanoTime() - start) / 1_000_000
-                    // The scene changes slowly, so segment at most twice a second.
-                    if (start - lastSegmentNanos > SEGMENT_INTERVAL_NANOS) {
+                    // The scene changes slowly, so segment at most twice a second, never queueing frames.
+                    if (start - lastSegmentNanos > SEGMENT_INTERVAL_NANOS && sceneBusy.compareAndSet(false, true)) {
                         lastSegmentNanos = start
-                        val segmentation = segmenter.value.segment(upright)
-                        val ms = (System.nanoTime() - start) / 1_000_000 - inferenceMs
-                        sceneInfo = "scene ${if (segmenter.value.usesGpu) "GPU" else "CPU"} $ms ms: " + segmentation.coverage().take(4)
-                            .joinToString { (name, share) -> "${name.substringBefore(',')} ${(share * 100).toInt()}%" }
+                        sceneExecutor.execute {
+                            val sceneStart = System.nanoTime()
+                            val segmentation = segmenter.value.segment(upright)
+                            val ms = (System.nanoTime() - sceneStart) / 1_000_000
+                            sceneInfo = "scene $ms ms: " + segmentation.coverage().take(4)
+                                .joinToString { (name, share) -> "${name.substringBefore(',')} ${(share * 100).toInt()}%" }
+                            sceneBusy.set(false)
+                        }
                     }
                     detection = result
                     recorder.write(SessionFrame(it.imageInfo.timestamp, sensors, result.pose))
@@ -143,9 +153,10 @@ private fun CameraWithOverlay(modifier: Modifier) {
             executor.execute {
                 recorder.stop()
                 if (detector.isInitialized()) detector.value.close()
-                if (segmenter.isInitialized()) segmenter.value.close()
             }
+            sceneExecutor.execute { if (segmenter.isInitialized()) segmenter.value.close() }
             executor.shutdown()
+            sceneExecutor.shutdown()
         }
     }
 
