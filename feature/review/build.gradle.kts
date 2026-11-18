@@ -1,0 +1,14 @@
+plugins {
+    id("phycam.android.library")
+    id("phycam.android.compose")
+}
+
+android {
+    namespace = "dev.phycam.feature.review"
+}
+
+dependencies {
+    implementation(project(":core:ui"))
+    implementation(project(":core:look"))
+    implementation(project(":core:gallery"))
+}
