@@ -1,12 +1,30 @@
 package dev.phycam.core.model
 
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
+
 /**
  * Phone orientation and motion.
- * Roll is rotation around the lens axis (0 = level horizon), pitch is tilt up or down (0 = upright).
+ * Roll is rotation around the lens axis (0 = level horizon, positive = turned clockwise),
+ * pitch is tilt toward or away from the sky (0 = upright, ±90 = lying flat).
  * Shake is a 0 to 1 score from the gyroscope.
  */
 data class SensorState(
     val rollDegrees: Float,
     val pitchDegrees: Float,
     val shake: Float = 0f,
-)
+) {
+    /** Roll only means something while the phone is held roughly upright. */
+    val isUpright: Boolean get() = abs(pitchDegrees) < MAX_UPRIGHT_PITCH
+
+    companion object {
+        private const val MAX_UPRIGHT_PITCH = 60f
+
+        /** From a gravity reading in device axes (x right, y up, z out of the screen), portrait. */
+        fun fromGravity(x: Float, y: Float, z: Float) = SensorState(
+            rollDegrees = Math.toDegrees(atan2(-x, y).toDouble()).toFloat(),
+            pitchDegrees = Math.toDegrees(atan2(z, hypot(x, y)).toDouble()).toFloat(),
+        )
+    }
+}

@@ -7,6 +7,7 @@ android {
 }
 
 dependencies {
-    api(project(":core:model"))
-    api(libs.kotlinx.coroutines.core)
+    api(libs.androidx.camera.camera2)
+    api(libs.androidx.camera.lifecycle)
+    api(libs.androidx.camera.view)
 }

@@ -9,4 +9,5 @@ android {
 dependencies {
     api(project(":core:model"))
     implementation(project(":core:camera"))
+    implementation(libs.mediapipe.tasks.vision)
 }
