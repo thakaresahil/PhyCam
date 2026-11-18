@@ -2,9 +2,7 @@ package dev.phycam.core.perception
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Matrix
 import android.util.Log
-import androidx.camera.core.ImageProxy
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
@@ -26,15 +24,12 @@ class PoseDetector(context: Context) : AutoCloseable {
         create(context, Delegate.CPU)
     }
 
-    fun detect(image: ImageProxy): PoseDetection {
-        val upright = image.toBitmap().rotate(image.imageInfo.rotationDegrees)
-        val result = landmarker.detectForVideo(
-            BitmapImageBuilder(upright).build(),
-            image.imageInfo.timestamp / 1_000_000,
-        )
+    /** [timestampNanos] must increase from call to call. */
+    fun detect(upright: Bitmap, timestampNanos: Long): PoseDetection {
+        val result = landmarker.detectForVideo(BitmapImageBuilder(upright).build(), timestampNanos / 1_000_000)
         val pose = result.landmarks().firstOrNull()?.let { points ->
             PoseFrame(
-                timestampNanos = image.imageInfo.timestamp,
+                timestampNanos = timestampNanos,
                 landmarks = points.map {
                     Landmark(it.x(), it.y(), it.z(), it.visibility().orElse(0f))
                 },
@@ -58,9 +53,5 @@ class PoseDetector(context: Context) : AutoCloseable {
                     .setNumPoses(1)
                     .build(),
             )
-
-        fun Bitmap.rotate(degrees: Int): Bitmap =
-            if (degrees == 0) this
-            else Bitmap.createBitmap(this, 0, 0, width, height, Matrix().apply { postRotate(degrees.toFloat()) }, true)
     }
 }

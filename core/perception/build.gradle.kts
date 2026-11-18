@@ -4,10 +4,13 @@ plugins {
 
 android {
     namespace = "dev.phycam.core.perception"
+    androidResources { noCompress += "tflite" }
 }
 
 dependencies {
     api(project(":core:model"))
     implementation(project(":core:camera"))
     implementation(libs.mediapipe.tasks.vision)
+    implementation(libs.litert)
+    implementation(libs.litert.gpu)
 }

@@ -53,8 +53,12 @@ import dev.phycam.core.model.SensorState
 import dev.phycam.core.model.SessionFrame
 import dev.phycam.core.perception.PoseDetection
 import dev.phycam.core.perception.PoseDetector
+import dev.phycam.core.perception.SceneSegmenter
+import dev.phycam.core.perception.toUprightBitmap
 import dev.phycam.core.sensors.orientationFlow
 import java.util.concurrent.Executors
+
+private const val SEGMENT_INTERVAL_NANOS = 500_000_000L
 
 private val requiredPermissions = buildList {
     add(Manifest.permission.CAMERA)
@@ -96,6 +100,7 @@ private fun CameraWithOverlay(modifier: Modifier) {
         .collectAsStateWithLifecycle(SensorState(rollDegrees = 0f, pitchDegrees = 90f))
     var detection by remember { mutableStateOf<PoseDetection?>(null) }
     var inferenceMs by remember { mutableStateOf(0L) }
+    var sceneInfo by remember { mutableStateOf("") }
     var camera by remember { mutableStateOf<Camera?>(null) }
     var capture by remember { mutableStateOf<ImageCapture?>(null) }
     val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
@@ -106,13 +111,24 @@ private fun CameraWithOverlay(modifier: Modifier) {
     DisposableEffect(lifecycleOwner) {
         val executor = Executors.newSingleThreadExecutor()
         val detector = lazy { PoseDetector(context) }
+        val segmenter = lazy { SceneSegmenter(context) }
+        var lastSegmentNanos = 0L
         bindBackCamera(
             context, lifecycleOwner, previewView, executor,
             analyzer = { image ->
                 image.use {
+                    val upright = it.toUprightBitmap()
                     val start = System.nanoTime()
-                    val result = detector.value.detect(it)
+                    val result = detector.value.detect(upright, it.imageInfo.timestamp)
                     inferenceMs = (System.nanoTime() - start) / 1_000_000
+                    // The scene changes slowly, so segment at most twice a second.
+                    if (start - lastSegmentNanos > SEGMENT_INTERVAL_NANOS) {
+                        lastSegmentNanos = start
+                        val segmentation = segmenter.value.segment(upright)
+                        val ms = (System.nanoTime() - start) / 1_000_000 - inferenceMs
+                        sceneInfo = "scene ${if (segmenter.value.usesGpu) "GPU" else "CPU"} $ms ms: " + segmentation.coverage().take(4)
+                            .joinToString { (name, share) -> "${name.substringBefore(',')} ${(share * 100).toInt()}%" }
+                    }
                     detection = result
                     recorder.write(SessionFrame(it.imageInfo.timestamp, sensors, result.pose))
                 }
@@ -127,6 +143,7 @@ private fun CameraWithOverlay(modifier: Modifier) {
             executor.execute {
                 recorder.stop()
                 if (detector.isInitialized()) detector.value.close()
+                if (segmenter.isInitialized()) segmenter.value.close()
             }
             executor.shutdown()
         }
@@ -136,7 +153,7 @@ private fun CameraWithOverlay(modifier: Modifier) {
         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
         Overlay(detection = detection, sensors = sensors, modifier = Modifier.fillMaxSize())
         Text(
-            text = "pose ${inferenceMs} ms",
+            text = "pose ${inferenceMs} ms\n$sceneInfo",
             color = Color.White,
             modifier = Modifier.align(Alignment.TopStart).padding(top = 48.dp, start = 16.dp),
         )
