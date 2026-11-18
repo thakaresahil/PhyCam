@@ -2,8 +2,10 @@ package dev.phycam.core.camera
 
 import android.content.Context
 import android.util.Size
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageCapture
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -15,7 +17,8 @@ import androidx.lifecycle.LifecycleOwner
 import java.util.concurrent.Executor
 
 /**
- * Binds the back camera's preview to [previewView] and feeds small 4:3 frames to [analyzer].
+ * Binds the back camera's preview to [previewView], feeds small 4:3 frames to [analyzer] and hands
+ * back the camera (for zoom) and the still-capture use case through [onBound].
  * Preview and analysis share the 4:3 aspect so analysis coordinates map straight onto the preview.
  */
 fun bindBackCamera(
@@ -24,6 +27,7 @@ fun bindBackCamera(
     previewView: PreviewView,
     analysisExecutor: Executor,
     analyzer: ImageAnalysis.Analyzer,
+    onBound: (Camera, ImageCapture) -> Unit,
 ) {
     val providerFuture = ProcessCameraProvider.getInstance(context)
     providerFuture.addListener({
@@ -47,8 +51,15 @@ fun bindBackCamera(
             .build()
             .also { it.setAnalyzer(analysisExecutor, analyzer) }
 
+        val capture = ImageCapture.Builder()
+            .setResolutionSelector(ResolutionSelector.Builder().setAspectRatioStrategy(aspect).build())
+            .build()
+
         provider.unbindAll()
-        provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+        val camera = provider.bindToLifecycle(
+            lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis, capture,
+        )
+        onBound(camera, capture)
     }, ContextCompat.getMainExecutor(context))
 }
 

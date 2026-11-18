@@ -15,4 +15,5 @@ dependencies {
     implementation(project(":core:coach"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.compose.runtime.livedata)
 }

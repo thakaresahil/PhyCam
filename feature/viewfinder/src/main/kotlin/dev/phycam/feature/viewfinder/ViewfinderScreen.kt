@@ -2,50 +2,74 @@ package dev.phycam.feature.viewfinder
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
+import androidx.camera.core.ImageCapture
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.livedata.observeAsState
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.phycam.core.camera.bindBackCamera
+import dev.phycam.core.camera.saveToGallery
 import dev.phycam.core.model.SensorState
 import dev.phycam.core.perception.PoseDetection
 import dev.phycam.core.perception.PoseDetector
 import dev.phycam.core.sensors.orientationFlow
 import java.util.concurrent.Executors
 
+private val requiredPermissions = buildList {
+    add(Manifest.permission.CAMERA)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+}
+
 /** Camera screen: live preview with the level guide and the pose skeleton on top. */
 @Composable
 fun ViewfinderScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    var granted by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,
-        )
+    fun allGranted() = requiredPermissions.all {
+        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
     }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
-    LaunchedEffect(Unit) { if (!granted) launcher.launch(Manifest.permission.CAMERA) }
+    var granted by remember { mutableStateOf(allGranted()) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        granted = allGranted()
+    }
+    LaunchedEffect(Unit) { if (!granted) launcher.launch(requiredPermissions.toTypedArray()) }
 
     if (granted) {
         CameraWithOverlay(modifier)
@@ -56,7 +80,7 @@ fun ViewfinderScreen(modifier: Modifier = Modifier) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("PhyCam needs the camera to coach your photos.")
-            Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) { Text("Allow camera") }
+            Button(onClick = { launcher.launch(requiredPermissions.toTypedArray()) }) { Text("Allow camera") }
         }
     }
 }
@@ -69,18 +93,27 @@ private fun CameraWithOverlay(modifier: Modifier) {
         .collectAsStateWithLifecycle(SensorState(rollDegrees = 0f, pitchDegrees = 90f))
     var detection by remember { mutableStateOf<PoseDetection?>(null) }
     var inferenceMs by remember { mutableStateOf(0L) }
+    var camera by remember { mutableStateOf<Camera?>(null) }
+    var capture by remember { mutableStateOf<ImageCapture?>(null) }
     val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
 
     DisposableEffect(lifecycleOwner) {
         val executor = Executors.newSingleThreadExecutor()
         val detector = lazy { PoseDetector(context) }
-        bindBackCamera(context, lifecycleOwner, previewView, executor) { image ->
-            image.use {
-                val start = System.nanoTime()
-                detection = detector.value.detect(it)
-                inferenceMs = (System.nanoTime() - start) / 1_000_000
-            }
-        }
+        bindBackCamera(
+            context, lifecycleOwner, previewView, executor,
+            analyzer = { image ->
+                image.use {
+                    val start = System.nanoTime()
+                    detection = detector.value.detect(it)
+                    inferenceMs = (System.nanoTime() - start) / 1_000_000
+                }
+            },
+            onBound = { boundCamera, boundCapture ->
+                camera = boundCamera
+                capture = boundCapture
+            },
+        )
         onDispose {
             // Close on the analysis thread so it never races a running detection.
             executor.execute { if (detector.isInitialized()) detector.value.close() }
@@ -96,5 +129,55 @@ private fun CameraWithOverlay(modifier: Modifier) {
             color = Color.White,
             modifier = Modifier.align(Alignment.TopStart).padding(top = 48.dp, start = 16.dp),
         )
+        Column(
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            camera?.let { ZoomChips(it) }
+            Shutter(enabled = capture != null) {
+                capture?.saveToGallery(context) { uri ->
+                    Toast.makeText(context, if (uri != null) "Saved" else "Couldn't save the photo", Toast.LENGTH_SHORT)
+                        .show()
+                }
+            }
+        }
     }
+}
+
+/** One chip per lens step the camera supports; CameraX switches physical lenses as zoom crosses them. */
+@Composable
+private fun ZoomChips(camera: Camera) {
+    val zoom = camera.cameraInfo.zoomState.observeAsState().value ?: return
+    val steps = listOf(zoom.minZoomRatio, 1f, 2f, 5f)
+        .filter { it in zoom.minZoomRatio..zoom.maxZoomRatio }
+        .distinct()
+    if (steps.size < 2) return
+    var selected by remember(camera) { mutableFloatStateOf(1f) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (step in steps) {
+            FilterChip(
+                selected = step == selected,
+                onClick = {
+                    selected = step
+                    camera.cameraControl.setZoomRatio(step)
+                },
+                label = { Text(if (step < 1f) "%.1fx".format(step) else "${step.toInt()}x") },
+            )
+        }
+    }
+}
+
+@Composable
+private fun Shutter(enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(72.dp)
+            .border(4.dp, Color.White, CircleShape)
+            .padding(8.dp)
+            .clip(CircleShape)
+            .background(if (enabled) Color.White else Color.Gray)
+            .clickable(enabled = enabled, onClick = onClick)
+            .semantics { contentDescription = "Take photo" },
+    )
 }
