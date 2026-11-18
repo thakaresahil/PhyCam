@@ -26,3 +26,11 @@ class PoseTemplateTest {
         assertThrows<IllegalArgumentException> { PoseTemplate.parse(noTags) }
     }
 }
+
+class PoseLibraryTest {
+    @Test
+    fun `every bundled template loads`() {
+        assertThat(PoseLibrary.all).isNotEmpty()
+        assertThat(PoseLibrary.all.map { it.id }).containsNoDuplicates()
+    }
+}

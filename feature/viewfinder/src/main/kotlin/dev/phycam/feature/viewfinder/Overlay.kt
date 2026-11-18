@@ -13,6 +13,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import dev.phycam.core.coach.LevelRule
+import dev.phycam.core.coach.placeGhost
 import dev.phycam.core.model.BodyPart
 import dev.phycam.core.model.BodyPart.LEFT_ANKLE
 import dev.phycam.core.model.BodyPart.LEFT_ELBOW
@@ -26,6 +27,7 @@ import dev.phycam.core.model.BodyPart.RIGHT_HIP
 import dev.phycam.core.model.BodyPart.RIGHT_KNEE
 import dev.phycam.core.model.BodyPart.RIGHT_SHOULDER
 import dev.phycam.core.model.BodyPart.RIGHT_WRIST
+import dev.phycam.core.model.Landmark
 import dev.phycam.core.model.SensorState
 import dev.phycam.core.perception.PoseDetection
 import kotlin.math.max
@@ -33,6 +35,7 @@ import kotlin.math.max
 private val levelRule = LevelRule()
 private val Level = Color(0xFF4CAF50)
 private val Bone = Color(0xFFFFB300)
+private val GhostBone = Color.White.copy(alpha = 0.55f)
 
 private val bones = listOf(
     LEFT_SHOULDER to RIGHT_SHOULDER, LEFT_HIP to RIGHT_HIP,
@@ -44,30 +47,34 @@ private val bones = listOf(
 )
 
 @Composable
-internal fun Overlay(detection: PoseDetection?, sensors: SensorState, modifier: Modifier) {
+internal fun Overlay(detection: PoseDetection?, target: List<Landmark>?, sensors: SensorState, modifier: Modifier) {
     val isLevel = sensors.isUpright && levelRule.evaluate(sensors) == null
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(isLevel) { if (isLevel) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
 
     Canvas(modifier) {
-        detection?.let { drawSkeleton(it) }
+        detection?.let { d ->
+            val pose = d.pose?.landmarks ?: return@let
+            val ghost = target?.let { placeGhost(it, pose, d.imageWidth.toFloat() / d.imageHeight) }
+            if (ghost != null) drawSkeleton(ghost, d, GhostBone, 10.dp.toPx())
+            drawSkeleton(pose, d, Bone, 4.dp.toPx())
+        }
         if (sensors.isUpright) drawLevel(sensors.rollDegrees, isLevel)
     }
 }
 
-private fun DrawScope.drawSkeleton(detection: PoseDetection) {
-    val pose = detection.pose ?: return
+private fun DrawScope.drawSkeleton(pose: List<Landmark>, detection: PoseDetection, color: Color, width: Float) {
     // Same FILL_CENTER scaling the preview uses, so points land on the body.
     val scale = max(size.width / detection.imageWidth, size.height / detection.imageHeight)
     val dx = (size.width - detection.imageWidth * scale) / 2
     val dy = (size.height - detection.imageHeight * scale) / 2
-    fun point(part: BodyPart) = pose[part].let {
+    fun point(part: BodyPart) = pose[part.ordinal].let {
         Offset(it.x * detection.imageWidth * scale + dx, it.y * detection.imageHeight * scale + dy)
     }
-    fun visible(part: BodyPart) = pose[part].visibility > MIN_VISIBILITY
+    fun visible(part: BodyPart) = pose[part.ordinal].visibility > MIN_VISIBILITY
 
     for ((a, b) in bones) {
-        if (visible(a) && visible(b)) drawLine(Bone, point(a), point(b), strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
+        if (visible(a) && visible(b)) drawLine(color, point(a), point(b), strokeWidth = width, cap = StrokeCap.Round)
     }
 }
 

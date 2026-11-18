@@ -13,6 +13,7 @@ dependencies {
     implementation(project(":core:sensors"))
     implementation(project(":core:perception"))
     implementation(project(":core:coach"))
+    implementation(project(":core:poselib"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.compose.runtime.livedata)

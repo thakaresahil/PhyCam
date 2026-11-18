@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -42,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -49,9 +51,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.phycam.core.camera.bindBackCamera
 import dev.phycam.core.camera.saveToGallery
+import dev.phycam.core.coach.CueGate
+import dev.phycam.core.coach.PoseMatch
+import dev.phycam.core.coach.PoseMatcher
+import dev.phycam.core.coach.phrase
 import dev.phycam.core.model.SensorState
 import dev.phycam.core.model.SessionFrame
 import dev.phycam.core.perception.PoseDetection
+import dev.phycam.core.poselib.PoseLibrary
 import dev.phycam.core.perception.PoseDetector
 import dev.phycam.core.perception.SceneSegmenter
 import dev.phycam.core.perception.toUprightBitmap
@@ -108,6 +115,9 @@ private fun CameraWithOverlay(modifier: Modifier) {
     val recorder = remember { SessionRecorder(context.getExternalFilesDir(null)) }
     var recording by remember { mutableStateOf(false) }
     val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+    // shortcut: always coaches toward the first template; the scene-ranked pose picker replaces this.
+    val template = remember { PoseLibrary.all.first() }
+    var match by remember { mutableStateOf<PoseMatch?>(null) }
 
     DisposableEffect(lifecycleOwner) {
         val executor = Executors.newSingleThreadExecutor()
@@ -118,6 +128,9 @@ private fun CameraWithOverlay(modifier: Modifier) {
         executor.execute { detector.value }
         sceneExecutor.execute { segmenter.value }
         val sceneBusy = AtomicBoolean(false)
+        val matcher = PoseMatcher()
+        val gate = CueGate()
+        val tts = TextToSpeech(context) {}
         var lastSegmentNanos = 0L
         bindBackCamera(
             context, lifecycleOwner, previewView, executor,
@@ -140,6 +153,11 @@ private fun CameraWithOverlay(modifier: Modifier) {
                         }
                     }
                     detection = result
+                    val current = result.pose?.let { pose -> matcher.match(pose.landmarks, template.landmarks) }
+                    match = current
+                    gate.update(current?.corrections?.firstOrNull()?.phrase(), it.imageInfo.timestamp)?.let { words ->
+                        tts.speak(words, TextToSpeech.QUEUE_FLUSH, null, words)
+                    }
                     recorder.write(SessionFrame(it.imageInfo.timestamp, sensors, result.pose))
                 }
             },
@@ -157,12 +175,13 @@ private fun CameraWithOverlay(modifier: Modifier) {
             sceneExecutor.execute { if (segmenter.isInitialized()) segmenter.value.close() }
             executor.shutdown()
             sceneExecutor.shutdown()
+            tts.shutdown()
         }
     }
 
     Box(modifier.fillMaxSize()) {
         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
-        Overlay(detection = detection, sensors = sensors, modifier = Modifier.fillMaxSize())
+        Overlay(detection = detection, target = template.landmarks, sensors = sensors, modifier = Modifier.fillMaxSize())
         Text(
             text = "pose ${inferenceMs} ms\n$sceneInfo",
             color = Color.White,
@@ -182,6 +201,15 @@ private fun CameraWithOverlay(modifier: Modifier) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            match?.let { m ->
+                Text(
+                    text = "${template.name}: ${(m.score * 100).toInt()}%" +
+                        (m.corrections.firstOrNull()?.let { "\n" + it.phrase() } ?: ""),
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.background(Color.Black.copy(alpha = 0.4f)).padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
             camera?.let { ZoomChips(it) }
             Shutter(enabled = capture != null) {
                 capture?.saveToGallery(context) { uri ->
