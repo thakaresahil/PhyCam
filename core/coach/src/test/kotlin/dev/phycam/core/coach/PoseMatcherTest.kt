@@ -1,0 +1,71 @@
+package dev.phycam.core.coach
+
+import com.google.common.truth.Truth.assertThat
+import dev.phycam.core.model.BodyPart
+import dev.phycam.core.model.Landmark
+import dev.phycam.testing.fixtures.Sessions
+import org.junit.jupiter.api.Test
+
+class PoseMatcherTest {
+    private val matcher = PoseMatcher()
+
+    /** A front-facing standing pose; the subject's left arm is straight down unless [leftWrist] moves it. */
+    private fun standing(leftWrist: Pair<Float, Float> = 0.62f to 0.55f): List<Landmark> {
+        val points = mutableMapOf(
+            BodyPart.LEFT_SHOULDER to (0.6f to 0.3f), BodyPart.RIGHT_SHOULDER to (0.4f to 0.3f),
+            BodyPart.LEFT_ELBOW to (0.61f to 0.42f), BodyPart.RIGHT_ELBOW to (0.39f to 0.42f),
+            BodyPart.LEFT_WRIST to leftWrist, BodyPart.RIGHT_WRIST to (0.38f to 0.55f),
+            BodyPart.LEFT_HIP to (0.57f to 0.6f), BodyPart.RIGHT_HIP to (0.43f to 0.6f),
+            BodyPart.LEFT_KNEE to (0.57f to 0.78f), BodyPart.RIGHT_KNEE to (0.43f to 0.78f),
+            BodyPart.LEFT_ANKLE to (0.57f to 0.95f), BodyPart.RIGHT_ANKLE to (0.43f to 0.95f),
+        )
+        return BodyPart.entries.map { part -> points[part]?.let { Landmark(it.first, it.second) } ?: Landmark(0.5f, 0.1f, visibility = 0f) }
+    }
+
+    @Test
+    fun `identical poses match fully with nothing to correct`() {
+        val match = matcher.match(standing(), standing())
+
+        assertThat(match.score).isWithin(0.001f).of(1f)
+        assertThat(match.corrections).isEmpty()
+    }
+
+    @Test
+    fun `size and position in the frame do not matter`() {
+        val smallerAndShifted = standing().map { Landmark(it.x * 0.5f + 0.2f, it.y * 0.5f + 0.1f, visibility = it.visibility) }
+
+        assertThat(matcher.match(smallerAndShifted, standing()).corrections).isEmpty()
+    }
+
+    @Test
+    fun `a bent arm is asked to straighten when the target arm is straight`() {
+        val handOnHip = standing(leftWrist = 0.55f to 0.5f)
+
+        val match = matcher.match(subject = handOnHip, target = standing())
+
+        assertThat(match.corrections.first().joint).isEqualTo(Joint.LEFT_ELBOW_JOINT)
+        assertThat(match.corrections.first().deltaDegrees).isGreaterThan(0f)
+        assertThat(match.score).isLessThan(1f)
+    }
+
+    @Test
+    fun `joints the model cannot see are ignored`() {
+        val hiddenLegs = standing().mapIndexed { i, l ->
+            if (BodyPart.entries[i].name.contains("KNEE")) l.copy(visibility = 0.1f) else l
+        }
+
+        val joints = matcher.match(hiddenLegs, standing()).corrections.map { it.joint }
+
+        assertThat(joints).containsNoneOf(Joint.LEFT_KNEE_JOINT, Joint.RIGHT_KNEE_JOINT)
+    }
+
+    @Test
+    fun `a real recorded pose matches itself`() {
+        val pose = Sessions.load("phone_room_10s.txt").first { it.pose != null }.pose!!.landmarks
+
+        val match = matcher.match(pose, pose)
+
+        assertThat(match.corrections).isEmpty()
+        assertThat(match.score).isWithin(0.001f).of(1f)
+    }
+}
