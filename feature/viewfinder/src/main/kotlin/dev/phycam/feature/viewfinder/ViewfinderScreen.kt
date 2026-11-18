@@ -1,6 +1,7 @@
 package dev.phycam.feature.viewfinder
 
 import android.Manifest
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
@@ -24,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -48,6 +50,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.phycam.core.camera.bindBackCamera
 import dev.phycam.core.camera.saveToGallery
 import dev.phycam.core.model.SensorState
+import dev.phycam.core.model.SessionFrame
 import dev.phycam.core.perception.PoseDetection
 import dev.phycam.core.perception.PoseDetector
 import dev.phycam.core.sensors.orientationFlow
@@ -96,6 +99,9 @@ private fun CameraWithOverlay(modifier: Modifier) {
     var camera by remember { mutableStateOf<Camera?>(null) }
     var capture by remember { mutableStateOf<ImageCapture?>(null) }
     val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
+    val recorder = remember { SessionRecorder(context.getExternalFilesDir(null)) }
+    var recording by remember { mutableStateOf(false) }
+    val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
     DisposableEffect(lifecycleOwner) {
         val executor = Executors.newSingleThreadExecutor()
@@ -105,8 +111,10 @@ private fun CameraWithOverlay(modifier: Modifier) {
             analyzer = { image ->
                 image.use {
                     val start = System.nanoTime()
-                    detection = detector.value.detect(it)
+                    val result = detector.value.detect(it)
                     inferenceMs = (System.nanoTime() - start) / 1_000_000
+                    detection = result
+                    recorder.write(SessionFrame(it.imageInfo.timestamp, sensors, result.pose))
                 }
             },
             onBound = { boundCamera, boundCapture ->
@@ -116,7 +124,10 @@ private fun CameraWithOverlay(modifier: Modifier) {
         )
         onDispose {
             // Close on the analysis thread so it never races a running detection.
-            executor.execute { if (detector.isInitialized()) detector.value.close() }
+            executor.execute {
+                recorder.stop()
+                if (detector.isInitialized()) detector.value.close()
+            }
             executor.shutdown()
         }
     }
@@ -129,6 +140,15 @@ private fun CameraWithOverlay(modifier: Modifier) {
             color = Color.White,
             modifier = Modifier.align(Alignment.TopStart).padding(top = 48.dp, start = 16.dp),
         )
+        if (debuggable) {
+            TextButton(
+                onClick = {
+                    if (recording) recorder.stop() else recorder.start()
+                    recording = recorder.isRecording
+                },
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 36.dp, end = 8.dp),
+            ) { Text(if (recording) "■ Stop" else "● Rec", color = if (recording) Color.Red else Color.White) }
+        }
         Column(
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
