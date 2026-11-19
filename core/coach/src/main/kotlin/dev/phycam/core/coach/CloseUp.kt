@@ -32,7 +32,7 @@ fun closeUpTip(pose: List<Landmark>, aspect: Float): String? {
     val square = dist(at(BodyPart.LEFT_SHOULDER), at(BodyPart.RIGHT_SHOULDER)) > SQUARE_SHOULDERS * earSpan
     return when {
         chinUp -> "Lower your chin a little"
-        square -> "Turn your shoulders slightly to one side"
+        square -> "Angle your shoulders slightly"
         else -> null
     }
 }

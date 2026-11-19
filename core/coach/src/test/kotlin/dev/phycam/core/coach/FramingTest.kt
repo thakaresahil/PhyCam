@@ -49,7 +49,7 @@ class FramingTest {
     fun `close-up tips`() {
         // Ear span is 0.16 × 0.75 = 0.12 in height units.
         assertThat(closeUpTip(head(noseY = 0.35f, shoulderHalf = 0.12f), aspect = 0.75f)).isEqualTo("Lower your chin a little")
-        assertThat(closeUpTip(head(noseY = 0.42f, shoulderHalf = 0.25f), aspect = 0.75f)).isEqualTo("Turn your shoulders slightly to one side")
+        assertThat(closeUpTip(head(noseY = 0.42f, shoulderHalf = 0.25f), aspect = 0.75f)).isEqualTo("Angle your shoulders slightly")
         assertThat(closeUpTip(head(noseY = 0.42f, shoulderHalf = 0.15f), aspect = 0.75f)).isNull()
     }
 }

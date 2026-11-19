@@ -26,4 +26,4 @@ fun Correction.phrase(): String {
     }
 }
 
-const val STEP_BACK = "Step back so your whole body is in the frame"
+const val STEP_BACK = "Step back, show full body"

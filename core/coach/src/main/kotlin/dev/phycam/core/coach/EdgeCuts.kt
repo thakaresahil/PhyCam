@@ -33,7 +33,7 @@ fun edgeCuts(pose: List<Landmark>, margin: Float = 0.03f): List<EdgeCut> = JOINT
 }
 
 fun EdgeCut.phrase(): String = when (part) {
-    BodyPart.LEFT_ANKLE, BodyPart.RIGHT_ANKLE -> "Tilt down a little to keep the feet in"
-    BodyPart.LEFT_KNEE, BodyPart.RIGHT_KNEE -> "Don't crop at the knees: show the feet or crop at mid-thigh"
-    else -> "Step back so the arms aren't cut off"
+    BodyPart.LEFT_ANKLE, BodyPart.RIGHT_ANKLE -> "Tilt down, include the feet"
+    BodyPart.LEFT_KNEE, BodyPart.RIGHT_KNEE -> "Don't crop at the knees"
+    else -> "Step back, arms are cut"
 }

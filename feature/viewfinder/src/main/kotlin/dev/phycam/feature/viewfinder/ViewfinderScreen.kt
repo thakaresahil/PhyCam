@@ -362,7 +362,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
                     text = "pose ${inferenceMs} ms, heat $heat\n$sceneInfo",
                     color = Color.White,
                     fontSize = 10.sp,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 60.dp),
                 )
             }
         }
