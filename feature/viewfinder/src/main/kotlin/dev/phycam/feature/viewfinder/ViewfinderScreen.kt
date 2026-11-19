@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.view.OrientationEventListener
 import android.view.Surface
 import android.speech.tts.TextToSpeech
@@ -69,6 +70,7 @@ import dev.phycam.core.coach.closeUpTip
 import dev.phycam.core.coach.edgeCuts
 import dev.phycam.core.coach.isCloseUp
 import dev.phycam.core.coach.phrase
+import dev.phycam.core.coach.analysisPace
 import dev.phycam.core.coach.rankPoses
 import dev.phycam.core.coach.suggestLook
 import dev.phycam.core.look.LookPreset
@@ -86,10 +88,14 @@ import dev.phycam.core.sensors.orientationFlow
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
-private const val SEGMENT_INTERVAL_NANOS = 500_000_000L
 private const val SUGGESTIONS = 3
 private const val KEY_VOICE = "voice"
+private const val KEY_MODE = "coach_mode"
+
+/** How much coaching to show: everything, only the level and crop warnings, or nothing. */
+internal enum class CoachMode(val label: String) { FULL("Coach: full"), SUBTLE("Coach: subtle"), OFF("Coach: off") }
 
 private val requiredPermissions = buildList {
     add(Manifest.permission.CAMERA)
@@ -132,6 +138,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset) -> Unit, modifier: M
     var detection by remember { mutableStateOf<PoseDetection?>(null) }
     var inferenceMs by remember { mutableStateOf(0L) }
     var sceneInfo by remember { mutableStateOf("") }
+    var heat by remember { mutableStateOf(0) }
     var camera by remember { mutableStateOf<Camera?>(null) }
     var capture by remember { mutableStateOf<ImageCapture?>(null) }
     val previewView = remember {
@@ -152,6 +159,9 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset) -> Unit, modifier: M
     val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     val prefs = remember { context.getSharedPreferences("phycam", Context.MODE_PRIVATE) }
     var voiceOn by remember { mutableStateOf(prefs.getBoolean(KEY_VOICE, true)) }
+    var mode by remember {
+        mutableStateOf(CoachMode.entries.firstOrNull { it.name == prefs.getString(KEY_MODE, null) } ?: CoachMode.FULL)
+    }
     var pickedId by remember { mutableStateOf<String?>(null) }
     val suggestions = rankPoses(PoseLibrary.all, coverage).take(SUGGESTIONS)
     val template = PoseLibrary.all.firstOrNull { it.id == pickedId } ?: suggestions.first()
@@ -185,17 +195,35 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset) -> Unit, modifier: M
         val gate = CueGate()
         val tts = TextToSpeech(context) {}
         var lastSegmentNanos = 0L
+        var lastPoseNanos = 0L
+        var lastBodyNanos = System.nanoTime()
+        // Android reports how hot the phone is; the models slow down as it rises.
+        val thermal = AtomicInteger(0)
+        val power = context.getSystemService(PowerManager::class.java)
+        val thermalListener = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            PowerManager.OnThermalStatusChangedListener { thermal.set(it) }.also {
+                power.addThermalStatusListener(it)
+            }
+        } else {
+            null
+        }
         bindCamera(
             context, front, lifecycleOwner, previewView, executor,
             analyzer = { image ->
                 image.use {
                     if (closed.get()) return@use
-                    val upright = it.toUprightBitmap()
                     val start = System.nanoTime()
+                    // With coaching off, the body only needs checking now and then.
+                    val pace = analysisPace(thermal.get(), if (mode == CoachMode.OFF) Long.MAX_VALUE else start - lastBodyNanos)
+                    if (start - lastPoseNanos < pace.poseNanos) return@use
+                    lastPoseNanos = start
+                    val upright = it.toUprightBitmap()
                     val result = detector.value.detect(upright, it.imageInfo.timestamp)
                     inferenceMs = (System.nanoTime() - start) / 1_000_000
-                    // The scene changes slowly, so segment at most twice a second, never queueing frames.
-                    if (!closed.get() && start - lastSegmentNanos > SEGMENT_INTERVAL_NANOS && sceneBusy.compareAndSet(false, true)) {
+                    if (result.pose != null) lastBodyNanos = start
+                    heat = thermal.get()
+                    // The scene changes slowly, so segment only now and then, never queueing frames.
+                    if (!closed.get() && start - lastSegmentNanos > pace.sceneNanos && sceneBusy.compareAndSet(false, true)) {
                         lastSegmentNanos = start
                         try {
                             sceneExecutor.execute {
@@ -218,11 +246,12 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset) -> Unit, modifier: M
                     detection = result
                     val pose = result.pose?.landmarks
                     val closeUp = pose != null && isCloseUp(pose)
-                    val current = if (pose != null && !closeUp) matcher.match(pose, currentTemplate.landmarks) else null
+                    val current = if (pose != null && !closeUp && mode == CoachMode.FULL) matcher.match(pose, currentTemplate.landmarks) else null
                     match = current
                     // One cue at a time: close-up tips, then crops at a joint, then the pose itself.
                     val cue = when {
-                        pose == null -> null
+                        pose == null || mode == CoachMode.OFF -> null
+                        mode == CoachMode.SUBTLE -> edgeCuts(pose).firstOrNull()?.phrase()
                         closeUp -> closeUpTip(pose, result.imageWidth.toFloat() / result.imageHeight)
                         else -> edgeCuts(pose).firstOrNull()?.phrase()
                             ?: current?.corrections?.firstOrNull()?.phrase()
@@ -243,6 +272,9 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset) -> Unit, modifier: M
         onDispose {
             closed.set(true)
             unbindCamera(context)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && thermalListener != null) {
+                power.removeThermalStatusListener(thermalListener)
+            }
             // Close on the analysis thread so it never races a running detection.
             executor.execute {
                 recorder.stop()
@@ -275,12 +307,32 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset) -> Unit, modifier: M
 
     Box(modifier.fillMaxSize()) {
         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
-        Overlay(detection = detection, target = template.landmarks, sensors = sensors, mirrored = front, modifier = Modifier.fillMaxSize())
-        Text(
-            text = "pose ${inferenceMs} ms\n$sceneInfo",
-            color = Color.White,
-            modifier = Modifier.align(Alignment.TopStart).padding(top = 48.dp, start = 16.dp),
-        )
+        if (mode != CoachMode.OFF) {
+            Overlay(
+                detection = detection,
+                target = template.landmarks.takeIf { mode == CoachMode.FULL },
+                sensors = sensors,
+                mirrored = front,
+                showBody = mode == CoachMode.FULL,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        if (debuggable) {
+            Text(
+                text = "pose ${inferenceMs} ms, heat $heat\n$sceneInfo",
+                color = Color.White,
+                modifier = Modifier.align(Alignment.TopStart).padding(top = 48.dp, start = 16.dp),
+            )
+        }
+        TextButton(
+            onClick = {
+                mode = CoachMode.entries[(mode.ordinal + 1) % CoachMode.entries.size]
+                prefs.edit().putString(KEY_MODE, mode.name).apply()
+                cueText = null
+                match = null
+            },
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 132.dp, end = 8.dp),
+        ) { Text(mode.label, color = Color.White) }
         TextButton(
             onClick = {
                 voiceOn = !voiceOn
@@ -313,7 +365,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset) -> Unit, modifier: M
                     modifier = Modifier.background(Color.Black.copy(alpha = 0.4f)).padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
-            PosePicker(suggestions, selected = template.id) { pickedId = it }
+            if (mode == CoachMode.FULL) PosePicker(suggestions, selected = template.id) { pickedId = it }
             LookPicker(selected = look) { pickedLook = it }
             camera?.let { ZoomChips(it) }
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {

@@ -56,6 +56,7 @@ internal fun Overlay(
     target: List<Landmark>?,
     sensors: SensorState,
     mirrored: Boolean,
+    showBody: Boolean,
     modifier: Modifier,
 ) {
     val isLevel = sensors.isUpright && levelRule.evaluate(sensors) == null
@@ -67,7 +68,7 @@ internal fun Overlay(
             val pose = d.pose?.landmarks ?: return@let
             val ghost = target?.let { placeGhost(it, pose, d.imageWidth.toFloat() / d.imageHeight) }
             if (ghost != null) drawSkeleton(ghost, d, mirrored, GhostBone, 10.dp.toPx())
-            drawSkeleton(pose, d, mirrored, Bone, 4.dp.toPx())
+            if (showBody) drawSkeleton(pose, d, mirrored, Bone, 4.dp.toPx())
             drawEdgeCuts(pose, d, mirrored)
         }
         if (sensors.isUpright) drawLevel(sensors.rollDegrees, isLevel)

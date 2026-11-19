@@ -13,6 +13,16 @@ android {
         versionName = "0.0.1"
     }
 
+    // One APK per CPU type keeps each download to what that phone needs.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = false
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
