@@ -4,7 +4,10 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.RectF
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -49,7 +52,19 @@ import dev.phycam.core.camera.bindCamera
 import dev.phycam.core.camera.unbindCamera
 import dev.phycam.core.camera.saveToGallery
 import dev.phycam.core.camera.lensState
+import dev.phycam.core.camera.burst
+import dev.phycam.core.camera.saveJpeg
+import dev.phycam.core.coach.AutoShutter
 import dev.phycam.core.coach.BodyMatchRule
+import dev.phycam.core.coach.BodyRules
+import dev.phycam.core.coach.findProp
+import dev.phycam.core.coach.pickPrompt
+import dev.phycam.core.coach.placeGhostOnProp
+import dev.phycam.core.coach.Prop
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import dev.phycam.core.coach.CoachEngine
 import dev.phycam.core.coach.CoachInput
 import dev.phycam.core.coach.CropRule
@@ -92,7 +107,8 @@ private const val KEY_VOICE = "voice"
 private const val KEY_MODE = "coach_mode"
 private const val KEY_GRID = "grid"
 private const val KEY_AUTO = "auto_capture"
-private const val AUTO_CAPTURE_SCORE = 0.9f
+private const val TIMER_MS = 5_000L
+private const val RECORD_POSE_MS = 5_000L
 
 /** How much coaching to show: everything, only the level and crop warnings, or nothing. */
 internal enum class CoachMode(val label: String, val short: String) {
@@ -177,10 +193,20 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
     var mode by remember {
         mutableStateOf(CoachMode.entries.firstOrNull { it.name == prefs.getString(KEY_MODE, null) } ?: CoachMode.FULL)
     }
+    // No pose chosen is free mode: the general body rules coach instead of a template.
     var pickedId by remember { mutableStateOf<String?>(null) }
     val suggestions = rankPoses(PoseLibrary.all, coverage).take(SUGGESTIONS)
-    val template = PoseLibrary.all.firstOrNull { it.id == pickedId } ?: suggestions.first()
+    val template = PoseLibrary.all.firstOrNull { it.id == pickedId }
     val currentTemplate by rememberUpdatedState(template)
+    // The chosen pose's prop in the last scene, keyed by template id, for the anchored ghost.
+    var prop by remember { mutableStateOf<Pair<String, Prop>?>(null) }
+    val tts = remember { TextToSpeech(context) {} }
+    DisposableEffect(Unit) { onDispose { tts.shutdown() } }
+    // Pose detection for burst stills, run on the analysis thread; null while the camera is closed.
+    var detectStill by remember { mutableStateOf<((Bitmap, Long) -> PoseDetection)?>(null) }
+    val bursting = remember { AtomicBoolean(false) }
+    var promptRun by remember { mutableStateOf<PromptRun?>(null) }
+    val scope = rememberCoroutineScope()
     var coach by remember { mutableStateOf<CoachState?>(null) }
     var front by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(TrayTab.POSE) }
@@ -211,6 +237,61 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
             }
         }
     }
+    /** Speaks a scene-fitting prompt, shoots a burst during the action and keeps the best shot. */
+    fun runPrompt() {
+        val cap = capture ?: return
+        val detect = detectStill ?: return
+        if (promptRun != null) return
+        val prompt = pickPrompt(coverage)
+        val chosenLook = look
+        val chosenLight = light
+        val chosenTemplate = template?.landmarks
+        promptRun = PromptRun(prompt)
+        if (voiceOn) tts.speak(prompt.spoken, TextToSpeech.QUEUE_FLUSH, null, "prompt")
+        scope.launch {
+            try {
+                // shortcut: waits out the speech by its length (about 15 characters a second); use an utterance listener if it drifts.
+                delay(prompt.spoken.length * 65L + 1_000)
+                bursting.set(true)
+                val shots = cap.burst(context, BURST_SHOTS) { n -> promptRun = promptRun?.copy(shot = n) }
+                val uri = withContext(Dispatchers.Default) { saveJpeg(context, shots[bestShot(shots, chosenTemplate, detect)].file) }
+                if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    onCaptured(uri, chosenLook, chosenLight)
+                } else {
+                    Toast.makeText(context, if (uri != null) "Saved" else "Couldn't save the photo", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Toast.makeText(context, "Couldn't take the burst", Toast.LENGTH_SHORT).show()
+            } finally {
+                bursting.set(false)
+                promptRun = null
+            }
+        }
+    }
+
+    /** Debug: after a 5 s self-timer, records a few seconds of one held pose, with a beep at each end. */
+    fun recordPose() {
+        if (recording) return
+        recording = true
+        scope.launch {
+            val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 100)
+            try {
+                delay(TIMER_MS)
+                tone.startTone(ToneGenerator.TONE_PROP_BEEP, 200)
+                recorder.start()
+                delay(RECORD_POSE_MS)
+                recorder.stop()
+                tone.startTone(ToneGenerator.TONE_PROP_BEEP2, 400)
+                delay(500)
+            } finally {
+                recorder.stop()
+                tone.release()
+                recording = false
+            }
+        }
+    }
+
     LaunchedEffect(lut, personMask, front, imageAspect) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val w = previewView.width.toFloat()
@@ -233,8 +314,14 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
         sceneExecutor.execute { segmenter.value }
         val sceneBusy = AtomicBoolean(false)
         val closed = AtomicBoolean(false)
-        val engine = CoachEngine(listOf(PlacementRule(), CropRule(), BodyMatchRule(), FaceBasicRule()))
-        val tts = TextToSpeech(context) {}
+        val engine = CoachEngine(listOf(PlacementRule(), CropRule(), BodyMatchRule(), BodyRules(), FaceBasicRule()))
+        // The pose model needs rising timestamps (in ms) across live frames and burst stills alike.
+        var lastDetectNanos = 0L
+        fun detect(bitmap: Bitmap, nanos: Long): PoseDetection {
+            lastDetectNanos = maxOf(nanos, lastDetectNanos + 1_000_000)
+            return detector.value.detect(bitmap, lastDetectNanos)
+        }
+        detectStill = { bitmap, nanos -> executor.submit<PoseDetection> { detect(bitmap, nanos) }.get() }
         var lastSegmentNanos = 0L
         var lastPoseNanos = 0L
         var lastBodyNanos = System.nanoTime()
@@ -252,14 +339,14 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
             context, front, lifecycleOwner, previewView, executor,
             analyzer = { image ->
                 image.use {
-                    if (closed.get()) return@use
+                    if (closed.get() || bursting.get()) return@use
                     val start = System.nanoTime()
                     // With coaching off, the body only needs checking now and then.
                     val pace = analysisPace(thermal.get(), if (mode == CoachMode.OFF) Long.MAX_VALUE else start - lastBodyNanos)
                     if (start - lastPoseNanos < pace.poseNanos) return@use
                     lastPoseNanos = start
                     val upright = it.toUprightBitmap()
-                    val result = detector.value.detect(upright, it.imageInfo.timestamp)
+                    val result = detect(upright, it.imageInfo.timestamp)
                     inferenceMs = (System.nanoTime() - start) / 1_000_000
                     if (result.pose != null) lastBodyNanos = start
                     heat = thermal.get()
@@ -276,6 +363,12 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
                                 imageAspect = upright.width.toFloat() / upright.height
                                 val shares = segmentation.coverage()
                                 coverage = shares.associate { (name, share) -> name.substringBefore(',').trim() to share }
+                                prop = currentTemplate?.let { t ->
+                                    val anchor = t.anchor ?: return@let null
+                                    val wanted = setOf(anchor.prop) + t.tags
+                                    val classes = segmentation.names.indices.filter { i -> segmentation.names[i].substringBefore(',').trim() in wanted }.toSet()
+                                    findProp(segmentation.labels, segmentation.width, segmentation.height, classes)?.let { box -> t.id to box }
+                                }
                                 suggestedLook = lookHold.update(suggestLook(coverage))
                                 sceneInfo = "scene $ms ms: " + shares.take(4)
                                     .joinToString { (name, share) -> "${name.substringBefore(',')} ${(share * 100).toInt()}%" }
@@ -294,7 +387,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
                             imageHeight = result.imageHeight,
                             sensors = sensors,
                             lens = lens,
-                            template = currentTemplate.landmarks,
+                            template = currentTemplate?.landmarks,
                             enabledStages = mode.stages(front),
                             nowNanos = it.imageInfo.timestamp,
                         ),
@@ -311,6 +404,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
         )
         onDispose {
             closed.set(true)
+            detectStill = null
             unbindCamera(context)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && thermalListener != null) {
                 power.removeThermalStatusListener(thermalListener)
@@ -323,7 +417,6 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
             sceneExecutor.execute { if (segmenter.isInitialized()) segmenter.value.close() }
             executor.shutdown()
             sceneExecutor.shutdown()
-            tts.shutdown()
         }
     }
 
@@ -356,9 +449,13 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
         )
         Box(Modifier.fillMaxWidth().weight(1f)) {
             AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+            val propGhost = template?.anchor?.let { anchor ->
+                prop?.takeIf { it.first == template.id }?.let { placeGhostOnProp(template.landmarks, anchor, it.second, detection?.pose?.landmarks, imageAspect) }
+            }
             Overlay(
                 detection = detection,
-                target = template.landmarks.takeIf { mode == CoachMode.FULL },
+                target = template?.landmarks.takeIf { mode == CoachMode.FULL },
+                propGhost = propGhost.takeIf { mode == CoachMode.FULL },
                 sensors = sensors,
                 mirrored = front,
                 aspect = imageAspect,
@@ -368,11 +465,16 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
                 modifier = Modifier.fillMaxSize(),
             )
             Targets(coach, imageAspect, front, Modifier.fillMaxSize())
-            CuePill(
-                score = coach?.matchScore,
-                cue = coach?.active?.cue,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp, start = 16.dp, end = 16.dp),
-            )
+            val run = promptRun
+            if (run != null) {
+                PromptCard(run, Modifier.align(Alignment.TopCenter).padding(top = 12.dp, start = 16.dp, end = 16.dp))
+            } else {
+                CuePill(
+                    score = coach?.matchScore,
+                    cue = coach?.active?.cue,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp, start = 16.dp, end = 16.dp),
+                )
+            }
             camera?.let {
                 val hint = (coach?.active?.target as? Target.LensHint)?.zoom
                 ZoomButtons(it, hint, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp))
@@ -392,8 +494,9 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
             tab = tab,
             onTab = { tab = it },
             poses = suggestions,
-            pose = template.id,
-            onPose = { pickedId = it },
+            pose = template?.id,
+            onPose = { pickedId = if (pickedId == it) null else it },
+            onPrompt = ::runPrompt,
             look = look,
             onLook = { pickedLook = it },
             light = light,
@@ -402,7 +505,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
         )
         ShutterRow(
             match = coach?.matchScore,
-            enabled = capture != null,
+            enabled = capture != null && promptRun == null,
             onShutter = ::takePhoto,
             front = front,
             onFlip = {
@@ -435,6 +538,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
                 if (recording) recorder.stop() else recorder.start()
                 recording = recorder.isRecording
             },
+            onRecordPose = ::recordPose,
             onDismiss = { showSettings = false },
         )
     }
@@ -448,11 +552,10 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
         lockedCount = nowLocked
     }
 
-    // Auto-capture: once the pose has matched well for a full second, take the photo.
-    val matched = autoCapture && mode == CoachMode.FULL && (coach?.matchScore ?: 0f) >= AUTO_CAPTURE_SCORE
-    LaunchedEffect(matched) {
-        if (!matched) return@LaunchedEffect
-        delay(1_000)
-        takePhoto()
+    // Auto-capture: one photo per well-held pose.
+    val shutter = remember { AutoShutter() }
+    LaunchedEffect(coach) {
+        val score = coach?.matchScore.takeIf { autoCapture && mode == CoachMode.FULL && promptRun == null }
+        if (shutter.update(score, System.nanoTime())) takePhoto()
     }
 }

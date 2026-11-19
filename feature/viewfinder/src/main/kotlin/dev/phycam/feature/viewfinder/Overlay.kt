@@ -59,6 +59,8 @@ private val bones = listOf(
 internal fun Overlay(
     detection: PoseDetection?,
     target: List<Landmark>?,
+    /** The target already placed against a prop; drawn instead of [target] when present. */
+    propGhost: List<Landmark>?,
     sensors: SensorState,
     mirrored: Boolean,
     aspect: Float,
@@ -82,10 +84,10 @@ internal fun Overlay(
             }
         }
         if (!showGuides) return@Canvas
-        detection?.let { d ->
-            val pose = d.pose?.landmarks ?: return@let
-            val ghost = target?.let { placeGhost(it, pose, aspect) }
-            if (ghost != null) drawSkeleton(ghost, f, GhostBone, 10.dp.toPx())
+        val pose = detection?.pose?.landmarks
+        val ghost = propGhost ?: pose?.let { p -> target?.let { placeGhost(it, p, aspect) } }
+        if (ghost != null) drawSkeleton(ghost, f, GhostBone, 10.dp.toPx())
+        if (pose != null) {
             if (showBody) drawSkeleton(pose, f, Bone, 4.dp.toPx())
             drawEdgeCuts(pose, f, mirrored)
         }

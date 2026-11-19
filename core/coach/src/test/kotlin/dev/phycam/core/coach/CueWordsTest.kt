@@ -10,7 +10,7 @@ class CueWordsTest {
         val cues = Joint.entries.flatMap { listOf(Correction(it, 30f).phrase(), Correction(it, -30f).phrase()) } +
             BodyPart.entries.map { EdgeCut(it, Edge.BOTTOM).phrase() } +
             listOf(STEP_BACK, "Lower your chin a little", "Angle your shoulders slightly") +
-            placementCues()
+            placementCues() + BODY_CHECKS.map { it.cue } + listOf("Turn a little more", "Face me a little more")
         for (cue in cues) assertWithMessage(cue).that(cue.split(' ').size).isAtMost(5)
     }
 

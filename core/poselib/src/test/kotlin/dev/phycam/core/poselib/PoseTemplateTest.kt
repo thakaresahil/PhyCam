@@ -1,6 +1,7 @@
 package dev.phycam.core.poselib
 
 import com.google.common.truth.Truth.assertThat
+import dev.phycam.core.model.BodyPart
 import dev.phycam.core.model.Landmark
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -17,6 +18,13 @@ class PoseTemplateTest {
     @Test
     fun `round-trips through its text form`() {
         assertThat(PoseTemplate.parse(template.format())).isEqualTo(template)
+    }
+
+    @Test
+    fun `round-trips an anchor whose prop name has a space`() {
+        val anchored = template.copy(anchor = Anchor(BodyPart.LEFT_HIP, "screen door", PropSide.RIGHT))
+
+        assertThat(PoseTemplate.parse(anchored.format())).isEqualTo(anchored)
     }
 
     @Test

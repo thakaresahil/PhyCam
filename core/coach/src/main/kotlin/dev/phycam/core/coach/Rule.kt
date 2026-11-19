@@ -17,7 +17,9 @@ data class CoachInput(
     val template: List<Landmark>?,
     val enabledStages: Set<Stage>,
     val nowNanos: Long,
-)
+) {
+    val aspect get() = imageWidth.toFloat() / imageHeight
+}
 
 /** One coaching check. */
 interface Rule {
@@ -47,13 +49,17 @@ class BodyMatchRule(private val matcher: PoseMatcher = PoseMatcher()) : Rule {
     override fun evaluate(input: CoachInput): List<Finding>? {
         val pose = input.pose!!
         val template = input.template
-        lastMatch = if (template == null || isCloseUp(pose)) null else matcher.match(pose, template)
+        lastMatch = if (template == null || isCloseUp(pose)) null else matcher.match(pose, template, input.aspect)
         if (template == null || isCloseUp(pose)) return null
         val match = lastMatch ?: return listOf(Finding(stage, "body.unseen", 0.8f, STEP_BACK))
+        val turn = match.turnDegrees?.let {
+            val words = if (it > 0) "Turn a little more" else "Face me a little more"
+            Finding(stage, "body:$words", (abs(it) / 90f).coerceAtMost(1f), words)
+        }
         return match.corrections.map {
             val words = it.phrase()
             Finding(stage, "body:$words", (abs(it.deltaDegrees) / 90f).coerceAtMost(1f), words)
-        }
+        } + listOfNotNull(turn)
     }
 }
 

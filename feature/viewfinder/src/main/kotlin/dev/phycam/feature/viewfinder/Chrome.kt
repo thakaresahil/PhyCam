@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -225,8 +226,9 @@ internal fun Tray(
     tab: TrayTab,
     onTab: (TrayTab) -> Unit,
     poses: List<PoseTemplate>,
-    pose: String,
+    pose: String?,
     onPose: (String) -> Unit,
+    onPrompt: () -> Unit,
     look: LookPreset,
     onLook: (LookPreset) -> Unit,
     light: StudioLight,
@@ -248,8 +250,12 @@ internal fun Tray(
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             when (tab) {
-                TrayTab.POSE -> poses.forEach { p ->
-                    TrayCard(p.name, p.id == pose, { onPose(p.id) }) { StickFigure(p, if (p.id == pose) Color.White else Color(0xFFCCCCCC)) }
+                TrayTab.POSE -> {
+                    // Prompt leads the row: a spoken action and a burst, for natural shots.
+                    TrayCard("Prompt", false, onPrompt) { Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Accent, modifier = Modifier.size(28.dp)) }
+                    poses.forEach { p ->
+                        TrayCard(p.name, p.id == pose, { onPose(p.id) }) { StickFigure(p, if (p.id == pose) Color.White else Color(0xFFCCCCCC)) }
+                    }
                 }
                 TrayTab.LOOK -> LookPreset.entries.forEach { l ->
                     TrayCard(l.label, l == look, { onLook(l) }) { LookSwatch(l) }
@@ -410,6 +416,7 @@ internal fun SettingsSheet(
     onAutoCapture: (Boolean) -> Unit,
     recording: Boolean?,
     onRecording: () -> Unit,
+    onRecordPose: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF141414)) {
@@ -429,7 +436,18 @@ internal fun SettingsSheet(
             SettingRow("Voice cues") { Switch(voiceOn, onVoice) }
             SettingRow("Grid") { Switch(grid, onGrid) }
             SettingRow("Auto-capture when matched") { Switch(autoCapture, onAutoCapture) }
-            if (recording != null) SettingRow("Record session (debug)") { Switch(recording, { onRecording() }) }
+            if (recording != null) {
+                SettingRow("Record session (debug)") { Switch(recording, { onRecording() }) }
+                SettingRow("Record pose, 5 s timer (debug)") {
+                    Text(
+                        if (recording) "Recording" else "Start",
+                        color = if (recording) Color.Gray else Accent,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable(enabled = !recording, onClick = onRecordPose).padding(8.dp),
+                    )
+                }
+            }
         }
     }
 }

@@ -2,6 +2,7 @@ package dev.phycam.tools.posebuilder
 
 import dev.phycam.core.poselib.PoseTemplate
 import dev.phycam.core.poselib.ShotType
+import dev.phycam.core.poselib.PoseTemplate.Companion.parseAnchor
 
 /**
  * First library, drawn as stick figures because no one was available to pose.
@@ -12,6 +13,7 @@ val draftPoses: List<PoseTemplate> = listOf(
     draft(
         "wall-shoulder-lean", "Wall lean", setOf("wall", "column"),
         Figure(torso = -8f, turn = 0.7f, rightUpperArm = -20f, rightForearm = 30f, leftThigh = -4f, leftShin = -14f, rightThigh = -6f, rightShin = -2f),
+        anchor = "RIGHT_SHOULDER wall left",
     ),
     draft(
         "wall-knee-up", "Foot on wall", setOf("wall"),
@@ -32,11 +34,13 @@ val draftPoses: List<PoseTemplate> = listOf(
         "railing-forearms", "Railing", setOf("railing", "bannister", "fence"),
         Figure(torso = 12f, turn = 0.3f, leftUpperArm = 55f, leftForearm = 80f, rightUpperArm = 50f, rightForearm = 78f),
         ShotType.THREE_QUARTER,
+        anchor = "LEFT_WRIST railing below",
     ),
     draft(
         "bench-edge", "Bench edge", setOf("bench", "seat", "sofa", "chair"),
         Figure(turn = 0.7f, hipY = 420f, leftThigh = 50f, leftThighScale = 0.5f, leftShin = 0f, rightThigh = -30f, rightThighScale = 0.8f,
             rightShin = -50f, leftUpperArm = 25f, leftForearm = 20f, rightUpperArm = -25f, rightForearm = -20f),
+        anchor = "LEFT_HIP bench below",
     ),
     draft(
         "walk-toward", "Walk toward", setOf("path", "road", "sidewalk", "grass", "sand"),
@@ -50,12 +54,14 @@ val draftPoses: List<PoseTemplate> = listOf(
     draft(
         "tree-hand-lean", "Tree lean", setOf("tree", "palm", "column"),
         Figure(torso = -5f, turn = 0.7f, rightUpperArm = -100f, rightForearm = -120f, leftThigh = 8f, leftShin = -4f, rightThigh = -8f),
+        anchor = "RIGHT_WRIST tree left",
     ),
     draft(
         "doorway-hand", "Doorway", setOf("door", "screen door"),
         Figure(leftUpperArm = 120f, leftForearm = 160f, leftThigh = 3f, rightThigh = -10f),
+        anchor = "LEFT_WRIST door right",
     ),
 )
 
-private fun draft(id: String, name: String, tags: Set<String>, figure: Figure, shot: ShotType = ShotType.FULL_BODY) =
-    PoseTemplate(id, name, shot, tags, figure.landmarks())
+private fun draft(id: String, name: String, tags: Set<String>, figure: Figure, shot: ShotType = ShotType.FULL_BODY, anchor: String? = null) =
+    PoseTemplate(id, name, shot, tags, figure.landmarks(), anchor?.let(::parseAnchor))

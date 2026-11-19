@@ -114,10 +114,15 @@ fun shotType(pose: List<Landmark>): ShotType? {
         else -> return null
     }
     if (shot == ShotType.HALF) return shot
+    return if (isSeated(pose)) ShotType.SEATED else shot
+}
+
+/** Hips bent well past standing: the subject sits. False when no hip angle can be seen. */
+internal fun isSeated(pose: List<Landmark>): Boolean {
     val hipAngles = listOf(Triple(LEFT_SHOULDER, LEFT_HIP, LEFT_KNEE), Triple(RIGHT_SHOULDER, RIGHT_HIP, RIGHT_KNEE))
         .filter { (a, b, c) -> pose.seen(a) && pose.seen(b) && pose.seen(c) }
         .map { (a, b, c) -> angle(pose[a.ordinal], pose[b.ordinal], pose[c.ordinal]) }
-    return if (hipAngles.isNotEmpty() && hipAngles.average() < SEATED_HIP_DEGREES) ShotType.SEATED else shot
+    return hipAngles.isNotEmpty() && hipAngles.average() < SEATED_HIP_DEGREES
 }
 
 private fun angle(a: Landmark, b: Landmark, c: Landmark): Float {

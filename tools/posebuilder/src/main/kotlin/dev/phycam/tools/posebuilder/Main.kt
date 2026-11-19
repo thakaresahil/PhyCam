@@ -10,17 +10,18 @@ import kotlin.system.exitProcess
 private const val USAGE = """Usage:
   posebuilder drafts <out-dir>
       Writes the stick-figure draft library and refreshes index.txt.
-  posebuilder session <session.txt> <frame> <id> <name> <shot> <tags> <out-dir>
+  posebuilder session <session.txt> <frame> <id> <name> <shot> <tags> <out-dir> [<anchor>]
       Takes the pose from one frame of a recorded session and writes <out-dir>/<id>.txt.
       <frame>  frame number, or "still" for the moment the subject held most still
       <shot>   FULL_BODY, THREE_QUARTER, HALF_BODY or CLOSE_UP
       <tags>   comma-separated scene classes, e.g. "wall, column"
-Example: posebuilder session session.txt still wall-lean "Shoulder lean on the wall" FULL_BODY "wall" core/poselib/src/main/resources/poses"""
+      <anchor> optional "<body part> <prop> <side>", side left, right or below, e.g. "RIGHT_SHOULDER wall left"
+Example: posebuilder session session.txt still wall-lean "Shoulder lean on the wall" FULL_BODY "wall" core/poselib/src/main/resources/poses "RIGHT_SHOULDER wall left""""
 
 fun main(args: Array<String>) {
     when (args.firstOrNull()) {
         "drafts" if args.size == 2 -> writeDrafts(File(args[1]))
-        "session" if args.size == 8 -> fromSession(args.drop(1))
+        "session" if args.size in 8..9 -> fromSession(args.drop(1))
         else -> {
             println(USAGE)
             exitProcess(1)
@@ -49,6 +50,7 @@ private fun fromSession(args: List<String>) {
         shotType = ShotType.valueOf(shot),
         tags = tags.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet(),
         landmarks = pose.landmarks,
+        anchor = args.getOrNull(7)?.let(PoseTemplate::parseAnchor),
     )
     val out = File(outDir, "$id.txt").apply { parentFile.mkdirs() }
     out.writeText(template.format())

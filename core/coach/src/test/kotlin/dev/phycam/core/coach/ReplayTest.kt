@@ -2,6 +2,7 @@ package dev.phycam.core.coach
 
 import com.google.common.truth.Truth.assertThat
 import dev.phycam.core.model.CueKind
+import dev.phycam.core.model.Stage
 import dev.phycam.testing.fixtures.Sessions
 import org.junit.jupiter.api.Test
 
@@ -22,5 +23,17 @@ class ReplayTest {
 
         assertThat(cues.size).isGreaterThan(frames.size / 2)
         assertThat(cues.map { it.kind }.toSet()).containsExactly(CueKind.LEVEL)
+    }
+
+    @Test
+    fun `body rules settle on known cues without flicker`() {
+        val engine = CoachEngine(listOf(BodyRules()))
+        val shown = frames.map { f ->
+            engine.update(CoachInput(f.pose?.landmarks, 480, 640, f.sensors, null, null, setOf(Stage.BODY), f.timestampNanos)).active?.cue
+        }
+
+        assertThat(shown.filterNotNull().toSet()).isNotEmpty()
+        assertThat(BODY_CHECKS.map { it.cue }).containsAtLeastElementsIn(shown.filterNotNull().toSet())
+        assertThat(shown.zipWithNext().count { (a, b) -> a != b }).isAtMost(6)
     }
 }
