@@ -33,4 +33,15 @@ class StudioLightTest {
 
         assertThat(out shr 16 and 0xFF).isEqualTo(out and 0xFF)
     }
+
+    @Test
+    fun `side light brightens the subject near the light and darkens the far side`() {
+        val near = red(StudioLight.SIDE.apply(grey, person = 1f, u = 0.25f, v = 0.3f, lightU = 0.25f, lightV = 0.3f))
+        val far = red(StudioLight.SIDE.apply(grey, person = 1f, u = 0.95f, v = 0.9f, lightU = 0.25f, lightV = 0.3f))
+        val background = StudioLight.SIDE.apply(grey, person = 0f, u = 0.25f, v = 0.3f)
+
+        assertThat(near).isGreaterThan(100)
+        assertThat(far).isLessThan(100)
+        assertThat(background).isEqualTo(grey)
+    }
 }

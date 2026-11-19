@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
+import android.view.OrientationEventListener
+import android.view.Surface
 import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -57,6 +59,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.phycam.core.camera.bindCamera
+import dev.phycam.core.camera.unbindCamera
 import dev.phycam.core.camera.saveToGallery
 import dev.phycam.core.coach.CueGate
 import dev.phycam.core.coach.PoseMatch
@@ -81,6 +84,7 @@ import dev.phycam.core.perception.SceneSegmenter
 import dev.phycam.core.perception.toUprightBitmap
 import dev.phycam.core.sensors.orientationFlow
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 
 private const val SEGMENT_INTERVAL_NANOS = 500_000_000L
@@ -176,6 +180,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset) -> Unit, modifier: M
         executor.execute { detector.value }
         sceneExecutor.execute { segmenter.value }
         val sceneBusy = AtomicBoolean(false)
+        val closed = AtomicBoolean(false)
         val matcher = PoseMatcher()
         val gate = CueGate()
         val tts = TextToSpeech(context) {}
@@ -184,25 +189,30 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset) -> Unit, modifier: M
             context, front, lifecycleOwner, previewView, executor,
             analyzer = { image ->
                 image.use {
+                    if (closed.get()) return@use
                     val upright = it.toUprightBitmap()
                     val start = System.nanoTime()
                     val result = detector.value.detect(upright, it.imageInfo.timestamp)
                     inferenceMs = (System.nanoTime() - start) / 1_000_000
                     // The scene changes slowly, so segment at most twice a second, never queueing frames.
-                    if (start - lastSegmentNanos > SEGMENT_INTERVAL_NANOS && sceneBusy.compareAndSet(false, true)) {
+                    if (!closed.get() && start - lastSegmentNanos > SEGMENT_INTERVAL_NANOS && sceneBusy.compareAndSet(false, true)) {
                         lastSegmentNanos = start
-                        sceneExecutor.execute {
-                            val sceneStart = System.nanoTime()
-                            val segmentation = segmenter.value.segment(upright)
-                            val ms = (System.nanoTime() - sceneStart) / 1_000_000
-                            val personClass = segmentation.names.indexOf("person")
-                            personMask = PersonMask.fromLabels(segmentation.labels, segmentation.width, personClass)
-                            imageAspect = upright.width.toFloat() / upright.height
-                            val shares = segmentation.coverage()
-                            coverage = shares.associate { (name, share) -> name.substringBefore(',').trim() to share }
-                            sceneInfo = "scene $ms ms: " + shares.take(4)
-                                .joinToString { (name, share) -> "${name.substringBefore(',')} ${(share * 100).toInt()}%" }
-                            sceneBusy.set(false)
+                        try {
+                            sceneExecutor.execute {
+                                val sceneStart = System.nanoTime()
+                                val segmentation = segmenter.value.segment(upright)
+                                val ms = (System.nanoTime() - sceneStart) / 1_000_000
+                                val personClass = segmentation.names.indexOf("person")
+                                personMask = PersonMask.fromLabels(segmentation.labels, segmentation.width, personClass)
+                                imageAspect = upright.width.toFloat() / upright.height
+                                val shares = segmentation.coverage()
+                                coverage = shares.associate { (name, share) -> name.substringBefore(',').trim() to share }
+                                sceneInfo = "scene $ms ms: " + shares.take(4)
+                                    .joinToString { (name, share) -> "${name.substringBefore(',')} ${(share * 100).toInt()}%" }
+                                sceneBusy.set(false)
+                            }
+                        } catch (e: RejectedExecutionException) {
+                            sceneBusy.set(false) // the screen is closing
                         }
                     }
                     detection = result
@@ -231,6 +241,8 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset) -> Unit, modifier: M
             },
         )
         onDispose {
+            closed.set(true)
+            unbindCamera(context)
             // Close on the analysis thread so it never races a running detection.
             executor.execute {
                 recorder.stop()
@@ -241,6 +253,24 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset) -> Unit, modifier: M
             sceneExecutor.shutdown()
             tts.shutdown()
         }
+    }
+
+    // The screen stays portrait, so tell the still capture how the phone is really held;
+    // otherwise photos taken in landscape come out sideways.
+    DisposableEffect(capture) {
+        val listener = object : OrientationEventListener(context) {
+            override fun onOrientationChanged(degrees: Int) {
+                if (degrees == ORIENTATION_UNKNOWN) return
+                capture?.targetRotation = when (degrees) {
+                    in 45 until 135 -> Surface.ROTATION_270
+                    in 135 until 225 -> Surface.ROTATION_180
+                    in 225 until 315 -> Surface.ROTATION_90
+                    else -> Surface.ROTATION_0
+                }
+            }
+        }
+        listener.enable()
+        onDispose { listener.disable() }
     }
 
     Box(modifier.fillMaxSize()) {

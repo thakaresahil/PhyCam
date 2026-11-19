@@ -67,3 +67,11 @@ fun bindCamera(
 }
 
 private val ANALYSIS_SIZE = Size(640, 480)
+
+/** Stops the camera and frame analysis, so no frame arrives after the screen has gone. */
+fun unbindCamera(context: Context) {
+    ProcessCameraProvider.getInstance(context).addListener(
+        { ProcessCameraProvider.getInstance(context).get().unbindAll() },
+        ContextCompat.getMainExecutor(context),
+    )
+}

@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,7 +34,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -63,6 +67,7 @@ fun ReviewScreen(photo: Uri, look: LookPreset, onDone: () -> Unit, modifier: Mod
     var base by remember { mutableStateOf<Bitmap?>(null) }
     var mask by remember { mutableStateOf<PersonMask?>(null) }
     var light by remember { mutableStateOf(StudioLight.OFF) }
+    var lightAt by remember { mutableStateOf(Offset(0.25f, 0.3f)) }
     var shown by remember { mutableStateOf<Bitmap?>(null) }
     var saving by remember { mutableStateOf(false) }
 
@@ -75,20 +80,45 @@ fun ReviewScreen(photo: Uri, look: LookPreset, onDone: () -> Unit, modifier: Mod
             mask = PersonSegmenter(context).use { it.mask(bitmap) }
         }
     }
-    LaunchedEffect(base, mask, light) {
+    LaunchedEffect(base, mask, light, lightAt) {
         val b = base ?: return@LaunchedEffect
         val m = mask ?: return@LaunchedEffect
         shown = withContext(Dispatchers.Default) {
-            b.copy(Bitmap.Config.ARGB_8888, true).apply { editPixels(edit(light, lut, m)) }
+            b.copy(Bitmap.Config.ARGB_8888, true).apply { editPixels(edit(light, lightAt, lut, m)) }
         }
     }
 
     Box(modifier.fillMaxSize().background(Color.Black)) {
         val image = shown ?: base
         if (image != null) {
-            Image(image.asImageBitmap(), contentDescription = "Photo", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+            Image(
+                image.asImageBitmap(),
+                contentDescription = "Photo",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().pointerInput(image, light) {
+                    if (light != StudioLight.SIDE) return@pointerInput
+                    // Where the photo sits inside the box (ContentScale.Fit), to turn a touch into photo coordinates.
+                    fun place(p: Offset) {
+                        val scale = minOf(size.width / image.width.toFloat(), size.height / image.height.toFloat())
+                        val left = (size.width - image.width * scale) / 2
+                        val top = (size.height - image.height * scale) / 2
+                        lightAt = Offset(
+                            ((p.x - left) / (image.width * scale)).coerceIn(0f, 1f),
+                            ((p.y - top) / (image.height * scale)).coerceIn(0f, 1f),
+                        )
+                    }
+                    detectDragGestures(onDragStart = ::place) { change, _ -> place(change.position) }
+                },
+            )
         }
         if (shown == null || saving) CircularProgressIndicator(Modifier.align(Alignment.Center))
+        if (light == StudioLight.SIDE) {
+            Text(
+                "Drag on the photo to move the light",
+                color = Color.White,
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(16.dp),
+            )
+        }
 
         Column(
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp),
@@ -110,7 +140,7 @@ fun ReviewScreen(photo: Uri, look: LookPreset, onDone: () -> Unit, modifier: Mod
                         saving = true
                         scope.launch {
                             val copy = withContext(Dispatchers.Default) {
-                                saveEditedCopy(context, photo, suffix(light, look), edit(light, lut, m))
+                                saveEditedCopy(context, photo, suffix(light, look), edit(light, lightAt, lut, m))
                             }
                             Toast.makeText(context, if (copy != null) "Saved" else "Couldn't save the edited copy", Toast.LENGTH_SHORT).show()
                             onDone()
@@ -123,9 +153,9 @@ fun ReviewScreen(photo: Uri, look: LookPreset, onDone: () -> Unit, modifier: Mod
 }
 
 /** Light first, then the look, keeping skin inside the person natural. */
-private fun edit(light: StudioLight, lut: Lut, mask: PersonMask) = { argb: Int, u: Float, v: Float ->
+private fun edit(light: StudioLight, lightAt: Offset, lut: Lut, mask: PersonMask) = { argb: Int, u: Float, v: Float ->
     val person = mask.at(u, v)
-    lut.applyProtected(light.apply(argb, person), person)
+    lut.applyProtected(light.apply(argb, person, u, v, lightAt.x, lightAt.y), person)
 }
 
 private fun suffix(light: StudioLight, look: LookPreset) =
