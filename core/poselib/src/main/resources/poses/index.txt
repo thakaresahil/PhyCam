@@ -1,1 +1,11 @@
+bench-edge
+doorway-hand
+path-look-back
+railing-forearms
+stairs-look-back
 standing-relaxed
+step-sit
+tree-hand-lean
+walk-toward
+wall-knee-up
+wall-shoulder-lean

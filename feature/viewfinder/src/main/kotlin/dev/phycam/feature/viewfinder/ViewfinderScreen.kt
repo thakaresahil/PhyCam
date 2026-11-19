@@ -14,7 +14,9 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,6 +37,7 @@ import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +59,8 @@ import dev.phycam.core.coach.PoseMatch
 import dev.phycam.core.coach.PoseMatcher
 import dev.phycam.core.coach.STEP_BACK
 import dev.phycam.core.coach.phrase
+import dev.phycam.core.coach.rankPoses
+import dev.phycam.core.poselib.PoseTemplate
 import dev.phycam.core.model.SensorState
 import dev.phycam.core.model.SessionFrame
 import dev.phycam.core.perception.PoseDetection
@@ -68,6 +73,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 private const val SEGMENT_INTERVAL_NANOS = 500_000_000L
+private const val SUGGESTIONS = 3
 
 private val requiredPermissions = buildList {
     add(Manifest.permission.CAMERA)
@@ -116,8 +122,11 @@ private fun CameraWithOverlay(modifier: Modifier) {
     val recorder = remember { SessionRecorder(context.getExternalFilesDir(null)) }
     var recording by remember { mutableStateOf(false) }
     val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-    // shortcut: always coaches toward the first template; the scene-ranked pose picker replaces this.
-    val template = remember { PoseLibrary.all.first() }
+    var coverage by remember { mutableStateOf(emptyMap<String, Float>()) }
+    var pickedId by remember { mutableStateOf<String?>(null) }
+    val suggestions = rankPoses(PoseLibrary.all, coverage).take(SUGGESTIONS)
+    val template = PoseLibrary.all.firstOrNull { it.id == pickedId } ?: suggestions.first()
+    val currentTemplate by rememberUpdatedState(template)
     var match by remember { mutableStateOf<PoseMatch?>(null) }
 
     DisposableEffect(lifecycleOwner) {
@@ -148,13 +157,15 @@ private fun CameraWithOverlay(modifier: Modifier) {
                             val sceneStart = System.nanoTime()
                             val segmentation = segmenter.value.segment(upright)
                             val ms = (System.nanoTime() - sceneStart) / 1_000_000
-                            sceneInfo = "scene $ms ms: " + segmentation.coverage().take(4)
+                            val shares = segmentation.coverage()
+                            coverage = shares.associate { (name, share) -> name.substringBefore(',').trim() to share }
+                            sceneInfo = "scene $ms ms: " + shares.take(4)
                                 .joinToString { (name, share) -> "${name.substringBefore(',')} ${(share * 100).toInt()}%" }
                             sceneBusy.set(false)
                         }
                     }
                     detection = result
-                    val current = result.pose?.let { pose -> matcher.match(pose.landmarks, template.landmarks) }
+                    val current = result.pose?.let { pose -> matcher.match(pose.landmarks, currentTemplate.landmarks) }
                     match = current
                     val cue = if (result.pose != null && current == null) STEP_BACK else current?.corrections?.firstOrNull()?.phrase()
                     gate.update(cue, it.imageInfo.timestamp)?.let { words ->
@@ -214,6 +225,7 @@ private fun CameraWithOverlay(modifier: Modifier) {
                     modifier = Modifier.background(Color.Black.copy(alpha = 0.4f)).padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
+            PosePicker(suggestions, selected = template.id) { pickedId = it }
             camera?.let { ZoomChips(it) }
             Shutter(enabled = capture != null) {
                 capture?.saveToGallery(context) { uri ->
@@ -221,6 +233,19 @@ private fun CameraWithOverlay(modifier: Modifier) {
                         .show()
                 }
             }
+        }
+    }
+}
+
+/** The best poses for this scene; the first is coached until another is tapped. */
+@Composable
+private fun PosePicker(poses: List<PoseTemplate>, selected: String, onPick: (String) -> Unit) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+    ) {
+        for (pose in poses) {
+            FilterChip(selected = pose.id == selected, onClick = { onPick(pose.id) }, label = { Text(pose.name) })
         }
     }
 }
