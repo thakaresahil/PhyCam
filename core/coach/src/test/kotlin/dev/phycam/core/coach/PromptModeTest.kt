@@ -43,6 +43,21 @@ class PromptModeTest {
     }
 
     @Test
+    fun `closed eyes lose to open ones of the same pose`() {
+        val frames = listOf(BurstFrame(0.9f, 100f, eyesOpen = false), BurstFrame(0.9f, 90f, eyesOpen = true))
+        assertThat(pickBest(frames)).isEqualTo(1)
+    }
+
+    @Test
+    fun `a blink holds the auto-shutter back until the eyes open`() {
+        val shutter = AutoShutter()
+        val s = 1_000_000_000L
+        shutter.update(0.95f, 0)
+        assertThat(shutter.update(0.95f, s, blinking = true)).isFalse()
+        assertThat(shutter.update(0.95f, s + s / 10)).isTrue()
+    }
+
+    @Test
     fun `auto-shutter fires once per pose and re-arms only below 70 percent`() {
         val shutter = AutoShutter()
         val s = 1_000_000_000L

@@ -26,7 +26,7 @@ the phone.
 | `core:model` | Shared types: landmarks, pose frames, sensor state, cues |
 | `core:camera` | CameraX preview, analysis stream and capture |
 | `core:sensors` | Roll, pitch, shake and sun position |
-| `core:perception` | On-device models for pose, scene and props |
+| `core:perception` | On-device models for pose, face, scene and props |
 | `core:coach` | Pose matching and guidance rules (pure Kotlin) |
 | `core:poselib` | Pose template format and library |
 | `core:look` | LUT colour looks, relighting and GPU shaders |

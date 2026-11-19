@@ -68,7 +68,31 @@ import kotlinx.coroutines.withContext
 import dev.phycam.core.coach.CoachEngine
 import dev.phycam.core.coach.CoachInput
 import dev.phycam.core.coach.CropRule
-import dev.phycam.core.coach.FaceBasicRule
+import dev.phycam.core.coach.FAST_BODY
+import dev.phycam.core.coach.FaceRules
+import dev.phycam.core.coach.FrameStats
+import dev.phycam.core.coach.FramingRules
+import dev.phycam.core.coach.HoldRule
+import dev.phycam.core.coach.LightRules
+import dev.phycam.core.coach.SceneGrid
+import dev.phycam.core.coach.Edge
+import dev.phycam.core.coach.aboveHead
+import dev.phycam.core.coach.bodySpeed
+import dev.phycam.core.coach.faceBox
+import dev.phycam.core.coach.goldenHourNote
+import dev.phycam.core.coach.headBox
+import dev.phycam.core.coach.lightSide
+import dev.phycam.core.coach.pattern
+import dev.phycam.core.coach.sunPosition
+import dev.phycam.core.camera.FaceMeter
+import dev.phycam.core.camera.holdThirtyFps
+import dev.phycam.core.model.BodyPart
+import dev.phycam.core.model.FaceFrame
+import dev.phycam.core.model.FaceLight
+import dev.phycam.core.perception.FaceMesh
+import dev.phycam.core.sensors.headingFlow
+import dev.phycam.core.sensors.lastKnownLocation
+import android.location.Location
 import dev.phycam.core.coach.LookHysteresis
 import dev.phycam.core.coach.PlacementRule
 import dev.phycam.core.coach.analysisPace
@@ -98,6 +122,8 @@ import dev.phycam.core.perception.SceneSegmenter
 import dev.phycam.core.perception.toUprightBitmap
 import dev.phycam.core.sensors.orientationFlow
 import java.util.concurrent.Executors
+import kotlin.math.abs
+import dev.phycam.core.model.Landmark
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -107,6 +133,9 @@ private const val KEY_VOICE = "voice"
 private const val KEY_MODE = "coach_mode"
 private const val KEY_GRID = "grid"
 private const val KEY_AUTO = "auto_capture"
+private const val KEY_LOCATION_ASKED = "location_asked"
+/** Eye spacing, as a share of frame width, from which the face is big enough for the face mesh. */
+private const val FACE_MIN_EYES = 0.04f
 private const val TIMER_MS = 5_000L
 private const val RECORD_POSE_MS = 5_000L
 
@@ -163,6 +192,15 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
     val lifecycleOwner = LocalLifecycleOwner.current
     val sensors by remember { context.orientationFlow() }
         .collectAsStateWithLifecycle(SensorState(rollDegrees = 0f, pitchDegrees = 90f))
+    val heading by remember { context.headingFlow() }.collectAsStateWithLifecycle(null)
+    var location by remember { mutableStateOf<Location?>(context.lastKnownLocation()) }
+    val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (it) location = context.lastKnownLocation()
+    }
+    var face by remember { mutableStateOf<FaceFrame?>(null) }
+    var faceLight by remember { mutableStateOf<FaceLight?>(null) }
+    var sceneGrid by remember { mutableStateOf<SceneGrid?>(null) }
+    var busyEdge by remember { mutableStateOf<Edge?>(null) }
     var detection by remember { mutableStateOf<PoseDetection?>(null) }
     var inferenceMs by remember { mutableStateOf(0L) }
     var sceneInfo by remember { mutableStateOf("") }
@@ -204,6 +242,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
     DisposableEffect(Unit) { onDispose { tts.shutdown() } }
     // Pose detection for burst stills, run on the analysis thread; null while the camera is closed.
     var detectStill by remember { mutableStateOf<((Bitmap, Long) -> PoseDetection)?>(null) }
+    var faceStill by remember { mutableStateOf<((Bitmap, Long) -> FaceFrame?)?>(null) }
     val bursting = remember { AtomicBoolean(false) }
     var promptRun by remember { mutableStateOf<PromptRun?>(null) }
     val scope = rememberCoroutineScope()
@@ -241,6 +280,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
     fun runPrompt() {
         val cap = capture ?: return
         val detect = detectStill ?: return
+        val detectFace = faceStill ?: return
         if (promptRun != null) return
         val prompt = pickPrompt(coverage)
         val chosenLook = look
@@ -254,7 +294,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
                 delay(prompt.spoken.length * 65L + 1_000)
                 bursting.set(true)
                 val shots = cap.burst(context, BURST_SHOTS) { n -> promptRun = promptRun?.copy(shot = n) }
-                val uri = withContext(Dispatchers.Default) { saveJpeg(context, shots[bestShot(shots, chosenTemplate, detect)].file) }
+                val uri = withContext(Dispatchers.Default) { saveJpeg(context, shots[bestShot(shots, chosenTemplate, detect, detectFace)].file) }
                 if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     onCaptured(uri, chosenLook, chosenLight)
                 } else {
@@ -310,11 +350,17 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
         // Load both models at once on their own threads; GPU compilation takes seconds on first start.
         val detector = lazy { PoseDetector(context) }
         val segmenter = lazy { SceneSegmenter(context) }
+        val faceMesh = lazy { FaceMesh(context) }
         executor.execute { detector.value }
         sceneExecutor.execute { segmenter.value }
         val sceneBusy = AtomicBoolean(false)
+        val faceBusy = AtomicBoolean(false)
+        var lastFaceNanos = 0L
+        var meter: FaceMeter? = null
+        var lastPose: Pair<Long, List<Landmark>>? = null
+        var fixedFps = false
         val closed = AtomicBoolean(false)
-        val engine = CoachEngine(listOf(PlacementRule(), CropRule(), BodyMatchRule(), BodyRules(), FaceBasicRule()))
+        val engine = CoachEngine(listOf(HoldRule(), PlacementRule(), LightRules(), CropRule(), FramingRules(), BodyMatchRule(), BodyRules(), FaceRules()))
         // The pose model needs rising timestamps (in ms) across live frames and burst stills alike.
         var lastDetectNanos = 0L
         fun detect(bitmap: Bitmap, nanos: Long): PoseDetection {
@@ -322,6 +368,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
             return detector.value.detect(bitmap, lastDetectNanos)
         }
         detectStill = { bitmap, nanos -> executor.submit<PoseDetection> { detect(bitmap, nanos) }.get() }
+        faceStill = { bitmap, nanos -> sceneExecutor.submit<FaceFrame?> { faceMesh.value.detect(bitmap, nanos) }.get() }
         var lastSegmentNanos = 0L
         var lastPoseNanos = 0L
         var lastBodyNanos = System.nanoTime()
@@ -350,6 +397,29 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
                     inferenceMs = (System.nanoTime() - start) / 1_000_000
                     if (result.pose != null) lastBodyNanos = start
                     heat = thermal.get()
+                    val pose = result.pose?.landmarks
+                    val eyes = pose?.let { p -> abs(p[BodyPart.LEFT_EYE.ordinal].x - p[BodyPart.RIGHT_EYE.ordinal].x) }
+                    if (eyes == null || eyes < FACE_MIN_EYES || mode == CoachMode.OFF) {
+                        face = null
+                        faceLight = null
+                    } else if (!closed.get() && start - lastFaceNanos > pace.faceNanos && faceBusy.compareAndSet(false, true)) {
+                        lastFaceNanos = start
+                        val ts = it.imageInfo.timestamp
+                        val mask = personMask
+                        try {
+                            sceneExecutor.execute {
+                                try {
+                                    val found = faceMesh.value.detect(upright, ts)
+                                    faceLight = found?.let { f -> FrameStats(upright.pixels(), upright.width, upright.height).faceLight(f, mask) }
+                                    face = found
+                                } finally {
+                                    faceBusy.set(false)
+                                }
+                            }
+                        } catch (e: RejectedExecutionException) {
+                            faceBusy.set(false) // the screen is closing
+                        }
+                    }
                     // The scene changes slowly, so segment only now and then, never queueing frames.
                     if (!closed.get() && start - lastSegmentNanos > pace.sceneNanos && sceneBusy.compareAndSet(false, true)) {
                         lastSegmentNanos = start
@@ -357,6 +427,8 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
                             sceneExecutor.execute {
                                 val sceneStart = System.nanoTime()
                                 val segmentation = segmenter.value.segment(upright)
+                                sceneGrid = SceneGrid(segmentation.width, segmentation.height, segmentation.labels, segmentation.names)
+                                busyEdge = FrameStats(upright.pixels(), upright.width, upright.height).busyEdge()
                                 val ms = (System.nanoTime() - sceneStart) / 1_000_000
                                 val personClass = segmentation.names.indexOf("person")
                                 personMask = PersonMask.fromLabels(segmentation.labels, segmentation.width, personClass)
@@ -380,16 +452,46 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
                     }
                     detection = result
                     lens = camera?.lensState(front)
+                    val stages = mode.stages(front)
+                    val currentFace = face
+                    val head = pose?.let { p -> headBox(p, upright.width.toFloat() / upright.height) }
+                    val line = if (head != null && Stage.FRAMING in stages && !front) {
+                        FrameStats(upright.pixels(), upright.width, upright.height).verticalLine(aboveHead(head))
+                    } else {
+                        null
+                    }
+                    val here = location
+                    val cam = camera
+                    if (cam != null) {
+                        val m = meter ?: FaceMeter(cam).also { m -> meter = m }
+                        val box = currentFace?.let(::faceBox)
+                        m.update(box?.let { b -> (b.left + b.right) / 2 }, box?.let { b -> (b.top + b.bottom) / 2 }, it.imageInfo.rotationDegrees, faceLight?.clipped ?: 0f, start)
+                        // A moving subject gets short exposures; let go at half the speed so it does not flap.
+                        val speed = lastPose?.let { (t, p) -> pose?.let { now -> bodySpeed(p, now, upright.width.toFloat() / upright.height, it.imageInfo.timestamp - t) } }
+                        val fast = speed != null && (speed > FAST_BODY || (fixedFps && speed > FAST_BODY / 2))
+                        if (fast != fixedFps) {
+                            fixedFps = fast
+                            cam.holdThirtyFps(fast)
+                        }
+                    }
+                    lastPose = pose?.let { p -> it.imageInfo.timestamp to p }
                     val state = engine.update(
                         CoachInput(
-                            pose = result.pose?.landmarks,
+                            pose = pose,
                             imageWidth = result.imageWidth,
                             imageHeight = result.imageHeight,
                             sensors = sensors,
                             lens = lens,
                             template = currentTemplate?.landmarks,
-                            enabledStages = mode.stages(front),
+                            enabledStages = stages,
                             nowNanos = it.imageInfo.timestamp,
+                            face = currentFace,
+                            light = faceLight,
+                            scene = sceneGrid,
+                            busyEdge = busyEdge,
+                            lineAboveHead = line,
+                            sun = here?.let { l -> sunPosition(l.latitude, l.longitude, System.currentTimeMillis()) },
+                            heading = heading,
                         ),
                     )
                     coach = state
@@ -405,6 +507,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
         onDispose {
             closed.set(true)
             detectStill = null
+            faceStill = null
             unbindCamera(context)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && thermalListener != null) {
                 power.removeThermalStatusListener(thermalListener)
@@ -414,7 +517,10 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
                 recorder.stop()
                 if (detector.isInitialized()) detector.value.close()
             }
-            sceneExecutor.execute { if (segmenter.isInitialized()) segmenter.value.close() }
+            sceneExecutor.execute {
+                if (segmenter.isInitialized()) segmenter.value.close()
+                if (faceMesh.isInitialized()) faceMesh.value.close()
+            }
             executor.shutdown()
             sceneExecutor.shutdown()
         }
@@ -437,6 +543,27 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
         listener.enable()
         onDispose { listener.disable() }
     }
+
+    // Asked once, the first time the light stage sees an outdoor scene.
+    val outdoors = sceneGrid?.outdoors == true
+    LaunchedEffect(outdoors) {
+        if (outdoors && location == null && Stage.LIGHT in mode.stages(front) && !prefs.getBoolean(KEY_LOCATION_ASKED, false)) {
+            prefs.edit().putBoolean(KEY_LOCATION_ASKED, true).apply()
+            locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+    }
+    var golden by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(location) {
+        val l = location ?: return@LaunchedEffect
+        while (true) {
+            golden = goldenHourNote(l.latitude, l.longitude, System.currentTimeMillis())
+            delay(30_000)
+        }
+    }
+    // The preview is mirrored for selfies, so the lit side flips with it.
+    val side = faceLight?.lightSide()?.let { if (front) (if (it == Edge.LEFT) "right" else "left") else it.name.lowercase() }
+    val lightNote = listOfNotNull(side?.let { "Light from $it" }, golden).joinToString(" · ").ifEmpty { null }
+        .takeIf { mode == CoachMode.FULL }
 
     Column(modifier.fillMaxSize().background(ChromeColor).statusBarsPadding().navigationBarsPadding()) {
         TopBar(
@@ -465,6 +592,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
                 modifier = Modifier.fillMaxSize(),
             )
             Targets(coach, imageAspect, front, Modifier.fillMaxSize())
+            LightBadge(lightNote, Modifier.align(Alignment.TopStart).padding(top = 52.dp, start = 12.dp))
             val run = promptRun
             if (run != null) {
                 PromptCard(run, Modifier.align(Alignment.TopCenter).padding(top = 12.dp, start = 16.dp, end = 16.dp))
@@ -481,7 +609,10 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
             }
             if (debuggable) {
                 Text(
-                    text = "pose ${inferenceMs} ms, heat $heat, pitch ${sensors.pitchDegrees.toInt()}°" +
+                    text = "pose ${inferenceMs} ms, heat $heat, pitch ${sensors.pitchDegrees.toInt()}°, shake ${"%.2f".format(sensors.shake)}" +
+                        face?.let { f -> "\nface yaw ${f.yaw.toInt()}° pitch ${f.pitch.toInt()}° roll ${f.roll.toInt()}°" }.orEmpty() +
+                        faceLight?.let { l -> ", light ${l.pattern().name.lowercase()}" }.orEmpty() +
+                        heading?.let { h -> ", heading ${h.toInt()}°" }.orEmpty() +
                         lens?.let { l -> ", f ${l.focalMm} mm ${l.sensorWidthMm}×${l.sensorHeightMm} mm ${l.eq35.toInt()} mm-eq" }.orEmpty() +
                         "\n$sceneInfo",
                     color = Color.White,
@@ -556,6 +687,8 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
     val shutter = remember { AutoShutter() }
     LaunchedEffect(coach) {
         val score = coach?.matchScore.takeIf { autoCapture && mode == CoachMode.FULL && promptRun == null }
-        if (shutter.update(score, System.nanoTime())) takePhoto()
+        if (shutter.update(score, System.nanoTime(), face?.blinking == true)) takePhoto()
     }
 }
+
+private fun Bitmap.pixels() = IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }

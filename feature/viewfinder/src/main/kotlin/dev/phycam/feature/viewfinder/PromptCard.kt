@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.phycam.core.camera.BurstShot
 import dev.phycam.core.coach.BurstFrame
+import dev.phycam.core.model.FaceFrame
 import dev.phycam.core.coach.PoseMatcher
 import dev.phycam.core.coach.Prompt
 import dev.phycam.core.coach.bodyPassRate
@@ -56,9 +57,15 @@ internal fun PromptCard(run: PromptRun, modifier: Modifier = Modifier) {
 
 /**
  * Index of the burst shot to keep. Each is decoded at a quarter size, turned upright and run through
- * [detect]; it then scores on pose match ([template]) or, in free mode, the body rules, plus sharpness.
+ * [detect]; it then scores on pose match ([template]) or, in free mode, the body rules, plus sharpness
+ * and open eyes ([detectFace]).
  */
-internal fun bestShot(shots: List<BurstShot>, template: List<Landmark>?, detect: (Bitmap, Long) -> PoseDetection): Int {
+internal fun bestShot(
+    shots: List<BurstShot>,
+    template: List<Landmark>?,
+    detect: (Bitmap, Long) -> PoseDetection,
+    detectFace: (Bitmap, Long) -> FaceFrame?,
+): Int {
     val matcher = PoseMatcher()
     val frames = shots.map { shot ->
         val small = BitmapFactory.decodeFile(shot.file.path, BitmapFactory.Options().apply { inSampleSize = 4 })
@@ -69,7 +76,8 @@ internal fun bestShot(shots: List<BurstShot>, template: List<Landmark>?, detect:
         val match = pose?.let { if (template != null) matcher.match(it, template, aspect)?.score else bodyPassRate(it, aspect) }
         val box = pose?.let(::focusBox) ?: FrameBox(0.25f, 0.25f, 0.75f, 0.75f)
         val pixels = IntArray(upright.width * upright.height).also { upright.getPixels(it, 0, upright.width, 0, 0, upright.width, upright.height) }
-        BurstFrame(match, laplacianVariance(pixels, upright.width, upright.height, box))
+        val eyesOpen = detectFace(upright, shot.timestampNanos)?.let { !it.blinking }
+        BurstFrame(match, laplacianVariance(pixels, upright.width, upright.height, box), eyesOpen)
     }
     return pickBest(frames)
 }

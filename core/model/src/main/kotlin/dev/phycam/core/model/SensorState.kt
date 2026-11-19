@@ -8,7 +8,7 @@ import kotlin.math.hypot
  * Phone orientation and motion.
  * Roll is rotation around the lens axis (0 = level horizon, positive = turned clockwise),
  * pitch is tilt toward or away from the sky (0 = upright, ±90 = lying flat).
- * Shake is a 0 to 1 score from the gyroscope.
+ * Shake is the gyroscope speed averaged over the last 300 ms, in rad/s.
  */
 data class SensorState(
     val rollDegrees: Float,

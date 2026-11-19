@@ -17,7 +17,9 @@ class AnalysisPaceTest {
 
         assertThat(paces.map { it.poseNanos }).isInOrder()
         assertThat(paces.map { it.sceneNanos }).isInOrder()
+        assertThat(paces.map { it.faceNanos }).isInOrder()
         assertThat(analysisPace(3, 0).sceneNanos).isEqualTo(Long.MAX_VALUE)
+        assertThat(analysisPace(3, 0).faceNanos).isEqualTo(Long.MAX_VALUE)
     }
 
     @Test

@@ -83,16 +83,28 @@ fun laplacianVariance(argb: IntArray, width: Int, height: Int, box: Box): Float 
     return (sumSq / count - mean * mean).toFloat()
 }
 
-/** One burst frame: how well the pose matched (template match, or body rule pass rate), null with no body. */
-data class BurstFrame(val match: Float?, val sharpness: Float)
+/**
+ * One burst frame: how well the pose matched (template match, or body rule pass rate), null with no
+ * body; [eyesOpen] null when the face was too small for the face mesh.
+ */
+data class BurstFrame(val match: Float?, val sharpness: Float, val eyesOpen: Boolean? = null)
 
 /**
- * Index of the frame to keep: 0.5 × pose match + 0.5 × sharpness relative to the burst's sharpest.
- * shortcut: the 0.2 eyes-open weight sits on sharpness until the face mesh arrives.
+ * Index of the frame to keep: 0.5 × pose match + 0.3 × sharpness relative to the burst's sharpest +
+ * 0.2 × eyes open. Without a face the eyes' share goes to sharpness.
  */
 fun pickBest(frames: List<BurstFrame>): Int {
     val sharpest = frames.maxOf { it.sharpness }.takeIf { it > 0f } ?: 1f
-    return frames.indices.maxBy { 0.5f * (frames[it].match ?: 0f) + 0.5f * frames[it].sharpness / sharpest }
+    return frames.indices.maxBy {
+        val f = frames[it]
+        val sharp = f.sharpness / sharpest
+        val eyes = when (f.eyesOpen) {
+            null -> 0.2f * sharp
+            true -> 0.2f
+            false -> 0f
+        }
+        0.5f * (f.match ?: 0f) + 0.3f * sharp + eyes
+    }
 }
 
 /**
@@ -103,7 +115,8 @@ class AutoShutter {
     private var armed = true
     private var since: Long? = null
 
-    fun update(score: Float?, nowNanos: Long): Boolean {
+    /** [blinking] holds the shot back a frame without losing the held time. */
+    fun update(score: Float?, nowNanos: Long, blinking: Boolean = false): Boolean {
         val s = score ?: 0f
         if (s < REARM) armed = true
         if (!armed || s < FIRE) {
@@ -111,7 +124,7 @@ class AutoShutter {
             return false
         }
         val start = since ?: nowNanos.also { since = it }
-        if (nowNanos - start < HOLD) return false
+        if (nowNanos - start < HOLD || blinking) return false
         armed = false
         since = null
         return true

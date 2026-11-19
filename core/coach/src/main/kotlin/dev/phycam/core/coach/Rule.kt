@@ -1,5 +1,7 @@
 package dev.phycam.core.coach
 
+import dev.phycam.core.model.FaceFrame
+import dev.phycam.core.model.FaceLight
 import dev.phycam.core.model.Finding
 import dev.phycam.core.model.LensState
 import dev.phycam.core.model.Landmark
@@ -17,6 +19,15 @@ data class CoachInput(
     val template: List<Landmark>?,
     val enabledStages: Set<Stage>,
     val nowNanos: Long,
+    val face: FaceFrame? = null,
+    val light: FaceLight? = null,
+    val scene: SceneGrid? = null,
+    val busyEdge: Edge? = null,
+    /** Image x of a strong vertical line just above the head, if any. */
+    val lineAboveHead: Float? = null,
+    val sun: SunPosition? = null,
+    /** Compass direction the lens points, degrees clockwise from north. */
+    val heading: Float? = null,
 ) {
     val aspect get() = imageWidth.toFloat() / imageHeight
 }
@@ -63,14 +74,17 @@ class BodyMatchRule(private val matcher: PoseMatcher = PoseMatcher()) : Rule {
     }
 }
 
-/** Portrait tips, only for close-ups. */
-class FaceBasicRule : Rule {
-    override val stage = Stage.FACE
+/** ADE20K class index per cell of a [width] × [height] grid over the frame. */
+class SceneGrid(val width: Int, val height: Int, val labels: ByteArray, val names: List<String>) {
+    fun share(name: String): Float {
+        val index = names.indexOf(name).takeIf { it >= 0 } ?: return 0f
+        return labels.count { (it.toInt() and 0xFF) == index }.toFloat() / labels.size
+    }
 
-    override fun evaluate(input: CoachInput): List<Finding>? {
-        val pose = input.pose!!
-        if (!isCloseUp(pose)) return null
-        val tip = closeUpTip(pose, input.imageWidth.toFloat() / input.imageHeight) ?: return emptyList()
-        return listOf(Finding(stage, "face:$tip", 0.4f, tip))
+    /** Enough sky in frame to call it outdoors. */
+    val outdoors get() = share("sky") > OUTDOORS_SKY
+
+    private companion object {
+        const val OUTDOORS_SKY = 0.1f
     }
 }

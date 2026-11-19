@@ -189,6 +189,18 @@ internal fun CuePill(score: Float?, cue: String?, modifier: Modifier = Modifier)
     }
 }
 
+/** Small note about the light: which side it comes from, and golden hour when it is near. */
+@Composable
+internal fun LightBadge(text: String?, modifier: Modifier = Modifier) {
+    if (text == null) return
+    Text(
+        text,
+        color = Color.White,
+        fontSize = 11.sp,
+        modifier = modifier.clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 10.dp, vertical = 4.dp),
+    )
+}
+
 /** Round zoom buttons for the lens steps the camera supports; CameraX switches lenses as zoom crosses them. */
 @Composable
 internal fun ZoomButtons(camera: Camera, hint: Float?, modifier: Modifier = Modifier) {
