@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -52,12 +53,15 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.phycam.core.camera.bindBackCamera
+import dev.phycam.core.camera.bindCamera
 import dev.phycam.core.camera.saveToGallery
 import dev.phycam.core.coach.CueGate
 import dev.phycam.core.coach.PoseMatch
 import dev.phycam.core.coach.PoseMatcher
 import dev.phycam.core.coach.STEP_BACK
+import dev.phycam.core.coach.closeUpTip
+import dev.phycam.core.coach.edgeCuts
+import dev.phycam.core.coach.isCloseUp
 import dev.phycam.core.coach.phrase
 import dev.phycam.core.coach.rankPoses
 import dev.phycam.core.poselib.PoseTemplate
@@ -118,7 +122,7 @@ private fun CameraWithOverlay(modifier: Modifier) {
     var sceneInfo by remember { mutableStateOf("") }
     var camera by remember { mutableStateOf<Camera?>(null) }
     var capture by remember { mutableStateOf<ImageCapture?>(null) }
-    val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
+    val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FIT_CENTER } }
     val recorder = remember { SessionRecorder(context.getExternalFilesDir(null)) }
     var recording by remember { mutableStateOf(false) }
     val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
@@ -128,8 +132,10 @@ private fun CameraWithOverlay(modifier: Modifier) {
     val template = PoseLibrary.all.firstOrNull { it.id == pickedId } ?: suggestions.first()
     val currentTemplate by rememberUpdatedState(template)
     var match by remember { mutableStateOf<PoseMatch?>(null) }
+    var cueText by remember { mutableStateOf<String?>(null) }
+    var front by remember { mutableStateOf(false) }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, front) {
         val executor = Executors.newSingleThreadExecutor()
         val sceneExecutor = Executors.newSingleThreadExecutor()
         // Load both models at once on their own threads; GPU compilation takes seconds on first start.
@@ -142,8 +148,8 @@ private fun CameraWithOverlay(modifier: Modifier) {
         val gate = CueGate()
         val tts = TextToSpeech(context) {}
         var lastSegmentNanos = 0L
-        bindBackCamera(
-            context, lifecycleOwner, previewView, executor,
+        bindCamera(
+            context, front, lifecycleOwner, previewView, executor,
             analyzer = { image ->
                 image.use {
                     val upright = it.toUprightBitmap()
@@ -165,9 +171,19 @@ private fun CameraWithOverlay(modifier: Modifier) {
                         }
                     }
                     detection = result
-                    val current = result.pose?.let { pose -> matcher.match(pose.landmarks, currentTemplate.landmarks) }
+                    val pose = result.pose?.landmarks
+                    val closeUp = pose != null && isCloseUp(pose)
+                    val current = if (pose != null && !closeUp) matcher.match(pose, currentTemplate.landmarks) else null
                     match = current
-                    val cue = if (result.pose != null && current == null) STEP_BACK else current?.corrections?.firstOrNull()?.phrase()
+                    // One cue at a time: close-up tips, then crops at a joint, then the pose itself.
+                    val cue = when {
+                        pose == null -> null
+                        closeUp -> closeUpTip(pose, result.imageWidth.toFloat() / result.imageHeight)
+                        else -> edgeCuts(pose).firstOrNull()?.phrase()
+                            ?: current?.corrections?.firstOrNull()?.phrase()
+                            ?: if (current == null) STEP_BACK else null
+                    }
+                    cueText = cue
                     gate.update(cue, it.imageInfo.timestamp)?.let { words ->
                         tts.speak(words, TextToSpeech.QUEUE_FLUSH, null, words)
                     }
@@ -194,7 +210,7 @@ private fun CameraWithOverlay(modifier: Modifier) {
 
     Box(modifier.fillMaxSize()) {
         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
-        Overlay(detection = detection, target = template.landmarks, sensors = sensors, modifier = Modifier.fillMaxSize())
+        Overlay(detection = detection, target = template.landmarks, sensors = sensors, mirrored = front, modifier = Modifier.fillMaxSize())
         Text(
             text = "pose ${inferenceMs} ms\n$sceneInfo",
             color = Color.White,
@@ -215,11 +231,10 @@ private fun CameraWithOverlay(modifier: Modifier) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             val m = match
-            val tooClose = detection?.pose != null && m == null
-            if (m != null || tooClose) {
+            val tip = cueText
+            if (m != null || tip != null) {
                 Text(
-                    text = if (m == null) STEP_BACK else "${template.name}: ${(m.score * 100).toInt()}%" +
-                        (m.corrections.firstOrNull()?.let { "\n" + it.phrase() } ?: ""),
+                    text = listOfNotNull(m?.let { "${template.name}: ${(it.score * 100).toInt()}%" }, tip).joinToString("\n"),
                     color = Color.White,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.background(Color.Black.copy(alpha = 0.4f)).padding(horizontal = 12.dp, vertical = 6.dp),
@@ -227,11 +242,23 @@ private fun CameraWithOverlay(modifier: Modifier) {
             }
             PosePicker(suggestions, selected = template.id) { pickedId = it }
             camera?.let { ZoomChips(it) }
-            Shutter(enabled = capture != null) {
-                capture?.saveToGallery(context) { uri ->
-                    Toast.makeText(context, if (uri != null) "Saved" else "Couldn't save the photo", Toast.LENGTH_SHORT)
-                        .show()
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Shutter(enabled = capture != null) {
+                    capture?.saveToGallery(context) { uri ->
+                        Toast.makeText(context, if (uri != null) "Saved" else "Couldn't save the photo", Toast.LENGTH_SHORT)
+                            .show()
+                    }
                 }
+                TextButton(
+                    onClick = {
+                        detection = null
+                        match = null
+                        cueText = null
+                        front = !front
+                    },
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 24.dp)
+                        .semantics { contentDescription = if (front) "Switch to back camera" else "Switch to selfie camera" },
+                ) { Text(if (front) "Back" else "Selfie", color = Color.White) }
             }
         }
     }

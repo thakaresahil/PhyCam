@@ -13,6 +13,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import dev.phycam.core.coach.LevelRule
+import dev.phycam.core.coach.Edge
+import dev.phycam.core.coach.edgeCuts
 import dev.phycam.core.coach.placeGhost
 import dev.phycam.core.model.BodyPart
 import dev.phycam.core.model.BodyPart.LEFT_ANKLE
@@ -30,11 +32,12 @@ import dev.phycam.core.model.BodyPart.RIGHT_WRIST
 import dev.phycam.core.model.Landmark
 import dev.phycam.core.model.SensorState
 import dev.phycam.core.perception.PoseDetection
-import kotlin.math.max
+import kotlin.math.min
 
 private val levelRule = LevelRule()
 private val Level = Color(0xFF4CAF50)
 private val Bone = Color(0xFFFFB300)
+private val Cut = Color(0xFFE53935)
 private val GhostBone = Color.White.copy(alpha = 0.55f)
 
 private val bones = listOf(
@@ -47,7 +50,13 @@ private val bones = listOf(
 )
 
 @Composable
-internal fun Overlay(detection: PoseDetection?, target: List<Landmark>?, sensors: SensorState, modifier: Modifier) {
+internal fun Overlay(
+    detection: PoseDetection?,
+    target: List<Landmark>?,
+    sensors: SensorState,
+    mirrored: Boolean,
+    modifier: Modifier,
+) {
     val isLevel = sensors.isUpright && levelRule.evaluate(sensors) == null
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(isLevel) { if (isLevel) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
@@ -56,21 +65,51 @@ internal fun Overlay(detection: PoseDetection?, target: List<Landmark>?, sensors
         detection?.let { d ->
             val pose = d.pose?.landmarks ?: return@let
             val ghost = target?.let { placeGhost(it, pose, d.imageWidth.toFloat() / d.imageHeight) }
-            if (ghost != null) drawSkeleton(ghost, d, GhostBone, 10.dp.toPx())
-            drawSkeleton(pose, d, Bone, 4.dp.toPx())
+            if (ghost != null) drawSkeleton(ghost, d, mirrored, GhostBone, 10.dp.toPx())
+            drawSkeleton(pose, d, mirrored, Bone, 4.dp.toPx())
+            drawEdgeCuts(pose, d, mirrored)
         }
         if (sensors.isUpright) drawLevel(sensors.rollDegrees, isLevel)
     }
 }
 
-private fun DrawScope.drawSkeleton(pose: List<Landmark>, detection: PoseDetection, color: Color, width: Float) {
-    // Same FILL_CENTER scaling the preview uses, so points land on the body.
-    val scale = max(size.width / detection.imageWidth, size.height / detection.imageHeight)
-    val dx = (size.width - detection.imageWidth * scale) / 2
-    val dy = (size.height - detection.imageHeight * scale) / 2
-    fun point(part: BodyPart) = pose[part.ordinal].let {
-        Offset(it.x * detection.imageWidth * scale + dx, it.y * detection.imageHeight * scale + dy)
+/**
+ * Where the photo sits on screen: the preview is FIT_CENTER, so the whole frame is visible.
+ * The selfie preview is mirrored, so model coordinates are flipped to match it.
+ */
+private class Frame(scope: DrawScope, detection: PoseDetection, private val mirrored: Boolean) {
+    val scale = min(scope.size.width / detection.imageWidth, scope.size.height / detection.imageHeight)
+    val width = detection.imageWidth * scale
+    val height = detection.imageHeight * scale
+    val left = (scope.size.width - width) / 2
+    val top = (scope.size.height - height) / 2
+
+    fun point(l: Landmark) = Offset(left + (if (mirrored) 1 - l.x else l.x) * width, top + l.y * height)
+}
+
+private fun DrawScope.drawEdgeCuts(pose: List<Landmark>, detection: PoseDetection, mirrored: Boolean) {
+    val f = Frame(this, detection, mirrored)
+    val half = 18.dp.toPx()
+    for (cut in edgeCuts(pose)) {
+        val p = f.point(pose[cut.part.ordinal])
+        val edge = if (!mirrored) cut.edge else when (cut.edge) {
+            Edge.LEFT -> Edge.RIGHT
+            Edge.RIGHT -> Edge.LEFT
+            else -> cut.edge
+        }
+        val (a, b) = when (edge) {
+            Edge.LEFT -> Offset(f.left, p.y - half) to Offset(f.left, p.y + half)
+            Edge.RIGHT -> Offset(f.left + f.width, p.y - half) to Offset(f.left + f.width, p.y + half)
+            Edge.TOP -> Offset(p.x - half, f.top) to Offset(p.x + half, f.top)
+            Edge.BOTTOM -> Offset(p.x - half, f.top + f.height) to Offset(p.x + half, f.top + f.height)
+        }
+        drawLine(Cut, a, b, strokeWidth = 6.dp.toPx(), cap = StrokeCap.Round)
     }
+}
+
+private fun DrawScope.drawSkeleton(pose: List<Landmark>, detection: PoseDetection, mirrored: Boolean, color: Color, width: Float) {
+    val f = Frame(this, detection, mirrored)
+    fun point(part: BodyPart) = f.point(pose[part.ordinal])
     fun visible(part: BodyPart) = pose[part.ordinal].visibility > MIN_VISIBILITY
 
     for ((a, b) in bones) {

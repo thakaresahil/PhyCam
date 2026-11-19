@@ -17,12 +17,13 @@ import androidx.lifecycle.LifecycleOwner
 import java.util.concurrent.Executor
 
 /**
- * Binds the back camera's preview to [previewView], feeds small 4:3 frames to [analyzer] and hands
+ * Binds the chosen camera's preview to [previewView], feeds small 4:3 frames to [analyzer] and hands
  * back the camera (for zoom) and the still-capture use case through [onBound].
  * Preview and analysis share the 4:3 aspect so analysis coordinates map straight onto the preview.
  */
-fun bindBackCamera(
+fun bindCamera(
     context: Context,
+    front: Boolean,
     lifecycleOwner: LifecycleOwner,
     previewView: PreviewView,
     analysisExecutor: Executor,
@@ -57,7 +58,9 @@ fun bindBackCamera(
 
         provider.unbindAll()
         val camera = provider.bindToLifecycle(
-            lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis, capture,
+            lifecycleOwner,
+            if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA,
+            preview, analysis, capture,
         )
         onBound(camera, capture)
     }, ContextCompat.getMainExecutor(context))
