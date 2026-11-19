@@ -24,7 +24,7 @@ class PoseMatcherTest {
 
     @Test
     fun `identical poses match fully with nothing to correct`() {
-        val match = matcher.match(standing(), standing())
+        val match = matcher.match(standing(), standing())!!
 
         assertThat(match.score).isWithin(0.001f).of(1f)
         assertThat(match.corrections).isEmpty()
@@ -34,14 +34,14 @@ class PoseMatcherTest {
     fun `size and position in the frame do not matter`() {
         val smallerAndShifted = standing().map { Landmark(it.x * 0.5f + 0.2f, it.y * 0.5f + 0.1f, visibility = it.visibility) }
 
-        assertThat(matcher.match(smallerAndShifted, standing()).corrections).isEmpty()
+        assertThat(matcher.match(smallerAndShifted, standing())!!.corrections).isEmpty()
     }
 
     @Test
     fun `a bent arm is asked to straighten when the target arm is straight`() {
         val handOnHip = standing(leftWrist = 0.55f to 0.5f)
 
-        val match = matcher.match(subject = handOnHip, target = standing())
+        val match = matcher.match(subject = handOnHip, target = standing())!!
 
         assertThat(match.corrections.first().joint).isEqualTo(Joint.LEFT_ELBOW_JOINT)
         assertThat(match.corrections.first().deltaDegrees).isGreaterThan(0f)
@@ -54,16 +54,25 @@ class PoseMatcherTest {
             if (BodyPart.entries[i].name.contains("KNEE")) l.copy(visibility = 0.1f) else l
         }
 
-        val joints = matcher.match(hiddenLegs, standing()).corrections.map { it.joint }
+        val joints = matcher.match(hiddenLegs, standing())!!.corrections.map { it.joint }
 
         assertThat(joints).containsNoneOf(Joint.LEFT_KNEE_JOINT, Joint.RIGHT_KNEE_JOINT)
+    }
+
+    @Test
+    fun `no match when only the head and shoulders are in frame`() {
+        val closeUp = standing().mapIndexed { i, l ->
+            if (BodyPart.entries[i].name.contains("SHOULDER")) l else l.copy(visibility = 0.1f)
+        }
+
+        assertThat(matcher.match(closeUp, standing())).isNull()
     }
 
     @Test
     fun `a real recorded pose matches itself`() {
         val pose = Sessions.load("phone_room_10s.txt").first { it.pose != null }.pose!!.landmarks
 
-        val match = matcher.match(pose, pose)
+        val match = matcher.match(pose, pose)!!
 
         assertThat(match.corrections).isEmpty()
         assertThat(match.score).isWithin(0.001f).of(1f)

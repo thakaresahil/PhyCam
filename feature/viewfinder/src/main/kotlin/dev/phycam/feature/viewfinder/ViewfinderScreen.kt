@@ -54,6 +54,7 @@ import dev.phycam.core.camera.saveToGallery
 import dev.phycam.core.coach.CueGate
 import dev.phycam.core.coach.PoseMatch
 import dev.phycam.core.coach.PoseMatcher
+import dev.phycam.core.coach.STEP_BACK
 import dev.phycam.core.coach.phrase
 import dev.phycam.core.model.SensorState
 import dev.phycam.core.model.SessionFrame
@@ -155,7 +156,8 @@ private fun CameraWithOverlay(modifier: Modifier) {
                     detection = result
                     val current = result.pose?.let { pose -> matcher.match(pose.landmarks, template.landmarks) }
                     match = current
-                    gate.update(current?.corrections?.firstOrNull()?.phrase(), it.imageInfo.timestamp)?.let { words ->
+                    val cue = if (result.pose != null && current == null) STEP_BACK else current?.corrections?.firstOrNull()?.phrase()
+                    gate.update(cue, it.imageInfo.timestamp)?.let { words ->
                         tts.speak(words, TextToSpeech.QUEUE_FLUSH, null, words)
                     }
                     recorder.write(SessionFrame(it.imageInfo.timestamp, sensors, result.pose))
@@ -201,9 +203,11 @@ private fun CameraWithOverlay(modifier: Modifier) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            match?.let { m ->
+            val m = match
+            val tooClose = detection?.pose != null && m == null
+            if (m != null || tooClose) {
                 Text(
-                    text = "${template.name}: ${(m.score * 100).toInt()}%" +
+                    text = if (m == null) STEP_BACK else "${template.name}: ${(m.score * 100).toInt()}%" +
                         (m.corrections.firstOrNull()?.let { "\n" + it.phrase() } ?: ""),
                     color = Color.White,
                     textAlign = TextAlign.Center,

@@ -46,12 +46,13 @@ class PoseMatcher(
     private val toleranceDegrees: Float = 15f,
     private val maxCorrections: Int = 2,
 ) {
-    fun match(subject: List<Landmark>, target: List<Landmark>): PoseMatch {
+    /** Null when none of the subject's joints can be seen well enough to compare. */
+    fun match(subject: List<Landmark>, target: List<Landmark>): PoseMatch? {
         val deltas = Joint.entries.mapNotNull { joint ->
             if (!joint.visibleIn(subject)) return@mapNotNull null
             Correction(joint, angle(target, joint) - angle(subject, joint))
         }
-        if (deltas.isEmpty()) return PoseMatch(score = 0f, corrections = emptyList())
+        if (deltas.isEmpty()) return null
 
         val score = deltas.map { (1f - abs(it.deltaDegrees) / FULL_MISS_DEGREES).coerceAtLeast(0f) }.average().toFloat()
         val corrections = deltas.filter { abs(it.deltaDegrees) > toleranceDegrees }

@@ -25,3 +25,5 @@ fun Correction.phrase(): String {
         RIGHT_KNEE_JOINT -> if (open) "Straighten your right knee" else "Bend your right knee"
     }
 }
+
+const val STEP_BACK = "Step back so your whole body is in the frame"
