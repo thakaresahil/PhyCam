@@ -9,13 +9,15 @@ import android.os.Build
 import android.provider.MediaStore
 import androidx.annotation.RequiresApi
 import dev.phycam.core.look.Lut
+import dev.phycam.core.look.PersonMask
+import dev.phycam.core.look.applyProtected
 
 /**
- * Saves a copy of the photo at [original] with [lut] applied, next to it in Pictures/PhyCam, and leaves
+ * Saves a copy of the photo at [original] with [lut] applied, keeping skin inside [person] natural, next to it in Pictures/PhyCam, and leaves
  * the original untouched. Returns the copy's Uri, or null if it could not be written. Call off the main thread.
  */
 @RequiresApi(Build.VERSION_CODES.P)
-fun saveLookCopy(context: Context, original: Uri, lut: Lut, lookName: String): Uri? {
+fun saveLookCopy(context: Context, original: Uri, lut: Lut, lookName: String, person: PersonMask?): Uri? {
     val resolver = context.contentResolver
     // ImageDecoder applies the EXIF rotation, so the copy is upright without its own EXIF.
     val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, original)) { decoder, _, _ ->
@@ -25,7 +27,10 @@ fun saveLookCopy(context: Context, original: Uri, lut: Lut, lookName: String): U
     val row = IntArray(bitmap.width)
     for (y in 0 until bitmap.height) {
         bitmap.getPixels(row, 0, bitmap.width, 0, y, bitmap.width, 1)
-        for (x in row.indices) row[x] = lut.apply(row[x])
+        val v = y / bitmap.height.toFloat()
+        for (x in row.indices) {
+            row[x] = if (person == null) lut.apply(row[x]) else lut.applyProtected(row[x], person.at(x / bitmap.width.toFloat(), v))
+        }
         bitmap.setPixels(row, 0, bitmap.width, 0, y, bitmap.width, 1)
     }
 

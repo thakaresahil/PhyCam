@@ -8,6 +8,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -112,8 +113,11 @@ private fun DrawScope.drawSkeleton(pose: List<Landmark>, detection: PoseDetectio
     fun point(part: BodyPart) = f.point(pose[part.ordinal])
     fun visible(part: BodyPart) = pose[part.ordinal].visibility > MIN_VISIBILITY
 
-    for ((a, b) in bones) {
-        if (visible(a) && visible(b)) drawLine(color, point(a), point(b), strokeWidth = width, cap = StrokeCap.Round)
+    // Keep limbs that run past the photo's edge out of the black bars.
+    clipRect(f.left, f.top, f.left + f.width, f.top + f.height) {
+        for ((a, b) in bones) {
+            if (visible(a) && visible(b)) drawLine(color, point(a), point(b), strokeWidth = width, cap = StrokeCap.Round)
+        }
     }
 }
 

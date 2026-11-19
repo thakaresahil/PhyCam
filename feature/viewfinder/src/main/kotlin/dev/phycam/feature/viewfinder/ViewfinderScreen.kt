@@ -3,6 +3,7 @@ package dev.phycam.feature.viewfinder
 import android.Manifest
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.graphics.RectF
 import android.os.Build
 import android.speech.tts.TextToSpeech
 import android.widget.Toast
@@ -64,9 +65,11 @@ import dev.phycam.core.coach.edgeCuts
 import dev.phycam.core.coach.isCloseUp
 import dev.phycam.core.coach.phrase
 import dev.phycam.core.coach.rankPoses
+import dev.phycam.core.coach.suggestLook
 import dev.phycam.core.gallery.saveLookCopy
 import dev.phycam.core.look.LookPreset
 import dev.phycam.core.look.Lut
+import dev.phycam.core.look.PersonMask
 import dev.phycam.core.poselib.PoseTemplate
 import dev.phycam.core.model.SensorState
 import dev.phycam.core.model.SessionFrame
@@ -132,17 +135,15 @@ private fun CameraWithOverlay(modifier: Modifier) {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
     }
-    var look by remember { mutableStateOf(LookPreset.NATURAL) }
+    var coverage by remember { mutableStateOf(emptyMap<String, Float>()) }
+    var pickedLook by remember { mutableStateOf<LookPreset?>(null) }
+    val look = pickedLook ?: suggestLook(coverage)
     val lut = remember(look) { Lut.of(look) }
-    LaunchedEffect(lut) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            previewView.setRenderEffect(if (look == LookPreset.NATURAL) null else lookEffect(lut))
-        }
-    }
+    var personMask by remember { mutableStateOf<PersonMask?>(null) }
+    var imageAspect by remember { mutableStateOf(3f / 4f) }
     val recorder = remember { SessionRecorder(context.getExternalFilesDir(null)) }
     var recording by remember { mutableStateOf(false) }
     val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-    var coverage by remember { mutableStateOf(emptyMap<String, Float>()) }
     var pickedId by remember { mutableStateOf<String?>(null) }
     val suggestions = rankPoses(PoseLibrary.all, coverage).take(SUGGESTIONS)
     val template = PoseLibrary.all.firstOrNull { it.id == pickedId } ?: suggestions.first()
@@ -150,6 +151,17 @@ private fun CameraWithOverlay(modifier: Modifier) {
     var match by remember { mutableStateOf<PoseMatch?>(null) }
     var cueText by remember { mutableStateOf<String?>(null) }
     var front by remember { mutableStateOf(false) }
+    LaunchedEffect(lut, personMask, front, imageAspect) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val w = previewView.width.toFloat()
+            val h = previewView.height.toFloat()
+            // FIT_CENTER: where the camera image sits inside the view.
+            val fw = minOf(w, h * imageAspect)
+            val fh = fw / imageAspect
+            val frame = RectF((w - fw) / 2, (h - fh) / 2, (w + fw) / 2, (h + fh) / 2)
+            previewView.setRenderEffect(if (look == LookPreset.NATURAL) null else lookEffect(lut, personMask, frame, front))
+        }
+    }
 
     DisposableEffect(lifecycleOwner, front) {
         val executor = Executors.newSingleThreadExecutor()
@@ -179,6 +191,9 @@ private fun CameraWithOverlay(modifier: Modifier) {
                             val sceneStart = System.nanoTime()
                             val segmentation = segmenter.value.segment(upright)
                             val ms = (System.nanoTime() - sceneStart) / 1_000_000
+                            val personClass = segmentation.names.indexOf("person")
+                            personMask = PersonMask.fromLabels(segmentation.labels, segmentation.width, personClass)
+                            imageAspect = upright.width.toFloat() / upright.height
                             val shares = segmentation.coverage()
                             coverage = shares.associate { (name, share) -> name.substringBefore(',').trim() to share }
                             sceneInfo = "scene $ms ms: " + shares.take(4)
@@ -257,19 +272,20 @@ private fun CameraWithOverlay(modifier: Modifier) {
                 )
             }
             PosePicker(suggestions, selected = template.id) { pickedId = it }
-            LookPicker(selected = look) { look = it }
+            LookPicker(selected = look) { pickedLook = it }
             camera?.let { ZoomChips(it) }
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Shutter(enabled = capture != null) {
                     val chosen = look
                     val chosenLut = lut
+                    val chosenMask = personMask
                     capture?.saveToGallery(context) { uri ->
                         if (uri == null || chosen == LookPreset.NATURAL || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
                             Toast.makeText(context, if (uri != null) "Saved" else "Couldn't save the photo", Toast.LENGTH_SHORT).show()
                             return@saveToGallery
                         }
                         Thread {
-                            val copy = saveLookCopy(context, uri, chosenLut, chosen.name.lowercase())
+                            val copy = saveLookCopy(context, uri, chosenLut, chosen.name.lowercase(), chosenMask)
                             previewView.post {
                                 val text = if (copy != null) "Saved with ${chosen.label}" else "Saved, but the ${chosen.label} copy failed"
                                 Toast.makeText(context, text, Toast.LENGTH_SHORT).show()

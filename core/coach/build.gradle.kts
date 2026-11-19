@@ -5,5 +5,6 @@ plugins {
 dependencies {
     api(project(":core:model"))
     api(project(":core:poselib"))
+    api(project(":core:look"))
     testImplementation(project(":testing:fixtures"))
 }
