@@ -1,25 +1,27 @@
 package dev.phycam.core.ui
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 private val Amber = Color(0xFFFFB300)
-private val DeepAmber = Color(0xFFB26A00)
 
-private val DarkColors = darkColorScheme(primary = Amber, secondary = Amber)
-private val LightColors = lightColorScheme(primary = DeepAmber, secondary = DeepAmber)
+/** A camera is always dark so the photo stands out; amber is the one accent. */
+private val Colors = darkColorScheme(
+    primary = Amber,
+    onPrimary = Color.Black,
+    secondary = Amber,
+    onSecondary = Color.Black,
+    secondaryContainer = Amber,
+    onSecondaryContainer = Color.Black,
+    background = Color(0xFF0A0A0A),
+    surface = Color(0xFF141414),
+    surfaceContainerLow = Color(0xFF141414),
+    outline = Color(0xFF555555),
+)
 
 @Composable
-fun PhyCamTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    content: @Composable () -> Unit,
-) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
-        content = content,
-    )
+fun PhyCamTheme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = Colors, content = content)
 }

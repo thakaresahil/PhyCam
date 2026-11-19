@@ -18,42 +18,28 @@ import androidx.camera.core.Camera
 import androidx.camera.core.ImageCapture
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.livedata.observeAsState
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -76,7 +62,10 @@ import dev.phycam.core.coach.suggestLook
 import dev.phycam.core.look.LookPreset
 import dev.phycam.core.look.Lut
 import dev.phycam.core.look.PersonMask
-import dev.phycam.core.poselib.PoseTemplate
+import dev.phycam.core.look.StudioLight
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.unit.sp
 import dev.phycam.core.model.SensorState
 import dev.phycam.core.model.SessionFrame
 import dev.phycam.core.perception.PoseDetection
@@ -93,9 +82,16 @@ import java.util.concurrent.atomic.AtomicInteger
 private const val SUGGESTIONS = 3
 private const val KEY_VOICE = "voice"
 private const val KEY_MODE = "coach_mode"
+private const val KEY_GRID = "grid"
+private const val KEY_AUTO = "auto_capture"
+private const val AUTO_CAPTURE_SCORE = 0.9f
 
 /** How much coaching to show: everything, only the level and crop warnings, or nothing. */
-internal enum class CoachMode(val label: String) { FULL("Coach: full"), SUBTLE("Coach: subtle"), OFF("Coach: off") }
+internal enum class CoachMode(val label: String, val short: String) {
+    FULL("Coach: full", "Full"),
+    SUBTLE("Coach: subtle", "Subtle"),
+    OFF("Coach: off", "Off"),
+}
 
 private val requiredPermissions = buildList {
     add(Manifest.permission.CAMERA)
@@ -104,7 +100,7 @@ private val requiredPermissions = buildList {
 
 /** Camera screen: live preview with the level guide and the pose skeleton on top. */
 @Composable
-fun ViewfinderScreen(onCaptured: (Uri, LookPreset) -> Unit, modifier: Modifier = Modifier) {
+fun ViewfinderScreen(onCaptured: (Uri, LookPreset, StudioLight) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     fun allGranted() = requiredPermissions.all {
         ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
@@ -130,7 +126,7 @@ fun ViewfinderScreen(onCaptured: (Uri, LookPreset) -> Unit, modifier: Modifier =
 }
 
 @Composable
-private fun CameraWithOverlay(onCaptured: (Uri, LookPreset) -> Unit, modifier: Modifier) {
+private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit, modifier: Modifier) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val sensors by remember { context.orientationFlow() }
@@ -169,6 +165,35 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset) -> Unit, modifier: M
     var match by remember { mutableStateOf<PoseMatch?>(null) }
     var cueText by remember { mutableStateOf<String?>(null) }
     var front by remember { mutableStateOf(false) }
+    var tab by remember { mutableStateOf(TrayTab.POSE) }
+    var light by remember { mutableStateOf(StudioLight.OFF) }
+    var grid by remember { mutableStateOf(prefs.getBoolean(KEY_GRID, false)) }
+    var autoCapture by remember { mutableStateOf(prefs.getBoolean(KEY_AUTO, false)) }
+    var showSettings by remember { mutableStateOf(false) }
+
+    fun changeMode(next: CoachMode) {
+        mode = next
+        prefs.edit().putString(KEY_MODE, next.name).apply()
+        cueText = null
+        match = null
+    }
+
+    fun changeVoice(on: Boolean) {
+        voiceOn = on
+        prefs.edit().putBoolean(KEY_VOICE, on).apply()
+    }
+
+    fun takePhoto() {
+        val chosenLook = look
+        val chosenLight = light
+        capture?.saveToGallery(context) { uri ->
+            if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                onCaptured(uri, chosenLook, chosenLight)
+            } else {
+                Toast.makeText(context, if (uri != null) "Saved" else "Couldn't save the photo", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     LaunchedEffect(lut, personMask, front, imageAspect) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val w = previewView.width.toFloat()
@@ -305,153 +330,99 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset) -> Unit, modifier: M
         onDispose { listener.disable() }
     }
 
-    Box(modifier.fillMaxSize()) {
-        AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
-        if (mode != CoachMode.OFF) {
+    Column(modifier.fillMaxSize().background(ChromeColor).statusBarsPadding().navigationBarsPadding()) {
+        TopBar(
+            mode = mode,
+            voiceOn = voiceOn,
+            onSettings = { showSettings = true },
+            onMode = { changeMode(CoachMode.entries[(mode.ordinal + 1) % CoachMode.entries.size]) },
+            onVoice = { changeVoice(!voiceOn) },
+        )
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
             Overlay(
                 detection = detection,
                 target = template.landmarks.takeIf { mode == CoachMode.FULL },
                 sensors = sensors,
                 mirrored = front,
+                aspect = imageAspect,
                 showBody = mode == CoachMode.FULL,
+                showGuides = mode != CoachMode.OFF,
+                showGrid = grid,
                 modifier = Modifier.fillMaxSize(),
             )
-        }
-        if (debuggable) {
-            Text(
-                text = "pose ${inferenceMs} ms, heat $heat\n$sceneInfo",
-                color = Color.White,
-                modifier = Modifier.align(Alignment.TopStart).padding(top = 48.dp, start = 16.dp),
+            CuePill(
+                score = match?.score?.takeIf { mode == CoachMode.FULL },
+                cue = cueText,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp, start = 16.dp, end = 16.dp),
             )
-        }
-        TextButton(
-            onClick = {
-                mode = CoachMode.entries[(mode.ordinal + 1) % CoachMode.entries.size]
-                prefs.edit().putString(KEY_MODE, mode.name).apply()
-                cueText = null
-                match = null
-            },
-            modifier = Modifier.align(Alignment.TopEnd).padding(top = 132.dp, end = 8.dp),
-        ) { Text(mode.label, color = Color.White) }
-        TextButton(
-            onClick = {
-                voiceOn = !voiceOn
-                prefs.edit().putBoolean(KEY_VOICE, voiceOn).apply()
-            },
-            modifier = Modifier.align(Alignment.TopEnd).padding(top = 84.dp, end = 8.dp)
-                .semantics { contentDescription = if (voiceOn) "Turn voice off" else "Turn voice on" },
-        ) { Text(if (voiceOn) "Voice on" else "Voice off", color = Color.White) }
-        if (debuggable) {
-            TextButton(
-                onClick = {
-                    if (recording) recorder.stop() else recorder.start()
-                    recording = recorder.isRecording
-                },
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = 36.dp, end = 8.dp),
-            ) { Text(if (recording) "■ Stop" else "● Rec", color = if (recording) Color.Red else Color.White) }
-        }
-        Column(
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            val m = match
-            val tip = cueText
-            if (m != null || tip != null) {
+            camera?.let { ZoomButtons(it, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)) }
+            if (debuggable) {
                 Text(
-                    text = listOfNotNull(m?.let { "${template.name}: ${(it.score * 100).toInt()}%" }, tip).joinToString("\n"),
+                    text = "pose ${inferenceMs} ms, heat $heat\n$sceneInfo",
                     color = Color.White,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.background(Color.Black.copy(alpha = 0.4f)).padding(horizontal = 12.dp, vertical = 6.dp),
+                    fontSize = 10.sp,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
                 )
             }
-            if (mode == CoachMode.FULL) PosePicker(suggestions, selected = template.id) { pickedId = it }
-            LookPicker(selected = look) { pickedLook = it }
-            camera?.let { ZoomChips(it) }
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Shutter(enabled = capture != null) {
-                    val chosen = look
-                    capture?.saveToGallery(context) { uri ->
-                        if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                            onCaptured(uri, chosen)
-                        } else {
-                            Toast.makeText(context, if (uri != null) "Saved" else "Couldn't save the photo", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
-                TextButton(
-                    onClick = {
-                        detection = null
-                        match = null
-                        cueText = null
-                        front = !front
-                    },
-                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 24.dp)
-                        .semantics { contentDescription = if (front) "Switch to back camera" else "Switch to selfie camera" },
-                ) { Text(if (front) "Back" else "Selfie", color = Color.White) }
-            }
         }
+        Tray(
+            tab = tab,
+            onTab = { tab = it },
+            poses = suggestions,
+            pose = template.id,
+            onPose = { pickedId = it },
+            look = look,
+            onLook = { pickedLook = it },
+            light = light,
+            onLight = { light = it },
+            modifier = Modifier.padding(top = 14.dp),
+        )
+        ShutterRow(
+            match = match?.score?.takeIf { mode == CoachMode.FULL },
+            enabled = capture != null,
+            onShutter = ::takePhoto,
+            front = front,
+            onFlip = {
+                detection = null
+                match = null
+                cueText = null
+                front = !front
+            },
+            modifier = Modifier.padding(vertical = 18.dp),
+        )
     }
-}
 
-@Composable
-private fun LookPicker(selected: LookPreset, onPick: (LookPreset) -> Unit) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-    ) {
-        for (preset in LookPreset.entries) {
-            FilterChip(selected = preset == selected, onClick = { onPick(preset) }, label = { Text(preset.label) })
-        }
+    if (showSettings) {
+        SettingsSheet(
+            mode = mode,
+            onMode = ::changeMode,
+            voiceOn = voiceOn,
+            onVoice = ::changeVoice,
+            grid = grid,
+            onGrid = {
+                grid = it
+                prefs.edit().putBoolean(KEY_GRID, it).apply()
+            },
+            autoCapture = autoCapture,
+            onAutoCapture = {
+                autoCapture = it
+                prefs.edit().putBoolean(KEY_AUTO, it).apply()
+            },
+            recording = recording.takeIf { debuggable },
+            onRecording = {
+                if (recording) recorder.stop() else recorder.start()
+                recording = recorder.isRecording
+            },
+            onDismiss = { showSettings = false },
+        )
     }
-}
 
-/** The best poses for this scene; the first is coached until another is tapped. */
-@Composable
-private fun PosePicker(poses: List<PoseTemplate>, selected: String, onPick: (String) -> Unit) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-    ) {
-        for (pose in poses) {
-            FilterChip(selected = pose.id == selected, onClick = { onPick(pose.id) }, label = { Text(pose.name) })
-        }
+    // Auto-capture: once the pose has matched well for a full second, take the photo.
+    val matched = autoCapture && mode == CoachMode.FULL && (match?.score ?: 0f) >= AUTO_CAPTURE_SCORE
+    LaunchedEffect(matched) {
+        if (!matched) return@LaunchedEffect
+        delay(1_000)
+        takePhoto()
     }
-}
-
-/** One chip per lens step the camera supports; CameraX switches physical lenses as zoom crosses them. */
-@Composable
-private fun ZoomChips(camera: Camera) {
-    val zoom = camera.cameraInfo.zoomState.observeAsState().value ?: return
-    val steps = listOf(zoom.minZoomRatio, 1f, 2f, 5f)
-        .filter { it in zoom.minZoomRatio..zoom.maxZoomRatio }
-        .distinct()
-    if (steps.size < 2) return
-    var selected by remember(camera) { mutableFloatStateOf(1f) }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (step in steps) {
-            FilterChip(
-                selected = step == selected,
-                onClick = {
-                    selected = step
-                    camera.cameraControl.setZoomRatio(step)
-                },
-                label = { Text(if (step < 1f) "%.1fx".format(step) else "${step.toInt()}x") },
-            )
-        }
-    }
-}
-
-@Composable
-private fun Shutter(enabled: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(72.dp)
-            .border(4.dp, Color.White, CircleShape)
-            .padding(8.dp)
-            .clip(CircleShape)
-            .background(if (enabled) Color.White else Color.Gray)
-            .clickable(enabled = enabled, onClick = onClick)
-            .semantics { contentDescription = "Take photo" },
-    )
 }

@@ -60,13 +60,13 @@ import kotlinx.coroutines.withContext
  */
 @RequiresApi(Build.VERSION_CODES.P)
 @Composable
-fun ReviewScreen(photo: Uri, look: LookPreset, onDone: () -> Unit, modifier: Modifier = Modifier) {
+fun ReviewScreen(photo: Uri, look: LookPreset, initialLight: StudioLight, onDone: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lut = remember(look) { Lut.of(look) }
     var base by remember { mutableStateOf<Bitmap?>(null) }
     var mask by remember { mutableStateOf<PersonMask?>(null) }
-    var light by remember { mutableStateOf(StudioLight.OFF) }
+    var light by remember { mutableStateOf(initialLight) }
     var lightAt by remember { mutableStateOf(Offset(0.25f, 0.3f)) }
     var shown by remember { mutableStateOf<Bitmap?>(null) }
     var saving by remember { mutableStateOf(false) }

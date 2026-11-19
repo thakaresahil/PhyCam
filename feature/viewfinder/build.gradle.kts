@@ -19,4 +19,5 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.compose.runtime.livedata)
+    implementation(libs.androidx.compose.material.icons.core)
 }

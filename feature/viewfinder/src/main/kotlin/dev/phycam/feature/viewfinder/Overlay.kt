@@ -39,6 +39,7 @@ private val levelRule = LevelRule()
 private val Level = Color(0xFF4CAF50)
 private val Bone = Color(0xFFFFB300)
 private val Cut = Color(0xFFE53935)
+private val GridLine = Color.White.copy(alpha = 0.3f)
 private val GhostBone = Color.White.copy(alpha = 0.55f)
 
 private val bones = listOf(
@@ -50,26 +51,43 @@ private val bones = listOf(
     RIGHT_HIP to RIGHT_KNEE, RIGHT_KNEE to RIGHT_ANKLE,
 )
 
+/**
+ * Everything drawn on the photo: thirds grid, ghost pose, the subject's skeleton, crop ticks and the
+ * level line. [aspect] is the camera image's width / height; the preview shows it FIT_CENTER.
+ */
 @Composable
 internal fun Overlay(
     detection: PoseDetection?,
     target: List<Landmark>?,
     sensors: SensorState,
     mirrored: Boolean,
+    aspect: Float,
     showBody: Boolean,
+    showGuides: Boolean,
+    showGrid: Boolean,
     modifier: Modifier,
 ) {
     val isLevel = sensors.isUpright && levelRule.evaluate(sensors) == null
     val haptics = LocalHapticFeedback.current
-    LaunchedEffect(isLevel) { if (isLevel) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+    LaunchedEffect(isLevel, showGuides) { if (isLevel && showGuides) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
 
     Canvas(modifier) {
+        val f = Frame(this, aspect, mirrored)
+        if (showGrid) {
+            for (i in 1..2) {
+                val x = f.left + f.width * i / 3
+                val y = f.top + f.height * i / 3
+                drawLine(GridLine, Offset(x, f.top), Offset(x, f.top + f.height), strokeWidth = 1.dp.toPx())
+                drawLine(GridLine, Offset(f.left, y), Offset(f.left + f.width, y), strokeWidth = 1.dp.toPx())
+            }
+        }
+        if (!showGuides) return@Canvas
         detection?.let { d ->
             val pose = d.pose?.landmarks ?: return@let
-            val ghost = target?.let { placeGhost(it, pose, d.imageWidth.toFloat() / d.imageHeight) }
-            if (ghost != null) drawSkeleton(ghost, d, mirrored, GhostBone, 10.dp.toPx())
-            if (showBody) drawSkeleton(pose, d, mirrored, Bone, 4.dp.toPx())
-            drawEdgeCuts(pose, d, mirrored)
+            val ghost = target?.let { placeGhost(it, pose, aspect) }
+            if (ghost != null) drawSkeleton(ghost, f, GhostBone, 10.dp.toPx())
+            if (showBody) drawSkeleton(pose, f, Bone, 4.dp.toPx())
+            drawEdgeCuts(pose, f, mirrored)
         }
         if (sensors.isUpright) drawLevel(sensors.rollDegrees, isLevel)
     }
@@ -79,18 +97,16 @@ internal fun Overlay(
  * Where the photo sits on screen: the preview is FIT_CENTER, so the whole frame is visible.
  * The selfie preview is mirrored, so model coordinates are flipped to match it.
  */
-private class Frame(scope: DrawScope, detection: PoseDetection, private val mirrored: Boolean) {
-    val scale = min(scope.size.width / detection.imageWidth, scope.size.height / detection.imageHeight)
-    val width = detection.imageWidth * scale
-    val height = detection.imageHeight * scale
+private class Frame(scope: DrawScope, aspect: Float, private val mirrored: Boolean) {
+    val width = min(scope.size.width, scope.size.height * aspect)
+    val height = width / aspect
     val left = (scope.size.width - width) / 2
     val top = (scope.size.height - height) / 2
 
     fun point(l: Landmark) = Offset(left + (if (mirrored) 1 - l.x else l.x) * width, top + l.y * height)
 }
 
-private fun DrawScope.drawEdgeCuts(pose: List<Landmark>, detection: PoseDetection, mirrored: Boolean) {
-    val f = Frame(this, detection, mirrored)
+private fun DrawScope.drawEdgeCuts(pose: List<Landmark>, f: Frame, mirrored: Boolean) {
     val half = 18.dp.toPx()
     for (cut in edgeCuts(pose)) {
         val p = f.point(pose[cut.part.ordinal])
@@ -109,8 +125,7 @@ private fun DrawScope.drawEdgeCuts(pose: List<Landmark>, detection: PoseDetectio
     }
 }
 
-private fun DrawScope.drawSkeleton(pose: List<Landmark>, detection: PoseDetection, mirrored: Boolean, color: Color, width: Float) {
-    val f = Frame(this, detection, mirrored)
+private fun DrawScope.drawSkeleton(pose: List<Landmark>, f: Frame, color: Color, width: Float) {
     fun point(part: BodyPart) = f.point(pose[part.ordinal])
     fun visible(part: BodyPart) = pose[part.ordinal].visibility > MIN_VISIBILITY
 
