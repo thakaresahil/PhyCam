@@ -38,8 +38,19 @@ class SkinProtectionTest {
         // 2 × 2 grid with the person in the top-right cell.
         val mask = PersonMask.fromLabels(byteArrayOf(0, 12, 0, 0), size = 2, personClass = 12)
 
-        assertThat(mask.at(0.9f, 0.1f)).isEqualTo(1f)
-        assertThat(mask.at(0.1f, 0.1f)).isEqualTo(0f)
+        assertThat(mask.at(0.9f, 0.1f)).isWithin(0.01f).of(1f)
+        assertThat(mask.at(0.1f, 0.1f)).isWithin(0.01f).of(0f)
+        assertThat(mask.at(0.5f, 0.1f)).isWithin(0.01f).of(0.5f)
         assertThat(mask.at(1.5f, 0.1f)).isEqualTo(0f)
+    }
+
+    @Test
+    fun `blur softens a hard edge but keeps solid areas`() {
+        // 4 × 1 strip: person on the right half.
+        val mask = PersonMask(4, 1, floatArrayOf(0f, 0f, 1f, 1f)).blurred()
+
+        assertThat(mask.at(0.125f, 0.5f)).isWithin(0.01f).of(0f)
+        assertThat(mask.at(0.375f, 0.5f)).isWithin(0.01f).of(1f / 3)
+        assertThat(mask.at(0.875f, 0.5f)).isWithin(0.01f).of(1f)
     }
 }

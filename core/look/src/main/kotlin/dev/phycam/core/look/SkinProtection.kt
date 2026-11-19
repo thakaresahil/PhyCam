@@ -1,22 +1,54 @@
 package dev.phycam.core.look
 
-/** Where the person is, as a [size] × [size] grid over the frame, 0 (not a person) to 1. */
-class PersonMask(val size: Int, private val values: FloatArray) {
-    /** Nearest grid cell for normalised frame coordinates (0 to 1). */
+/** Where the person is, as a [width] × [height] grid over the frame, 0 (not a person) to 1. */
+class PersonMask(val width: Int, val height: Int, private val values: FloatArray) {
+    init {
+        require(values.size == width * height) { "Mask needs ${width * height} values, got ${values.size}" }
+    }
+
+    /** Bilinear sample at normalised frame coordinates (0 to 1); 0 outside the frame. */
     fun at(u: Float, v: Float): Float {
         if (u !in 0f..1f || v !in 0f..1f) return 0f
-        val x = (u * size).toInt().coerceAtMost(size - 1)
-        val y = (v * size).toInt().coerceAtMost(size - 1)
-        return values[y * size + x]
+        val x = (u * width - 0.5f).coerceIn(0f, width - 1f)
+        val y = (v * height - 0.5f).coerceIn(0f, height - 1f)
+        val x0 = x.toInt().coerceAtMost(width - 2).coerceAtLeast(0)
+        val y0 = y.toInt().coerceAtMost(height - 2).coerceAtLeast(0)
+        val x1 = (x0 + 1).coerceAtMost(width - 1)
+        val y1 = (y0 + 1).coerceAtMost(height - 1)
+        val fx = x - x0
+        val fy = y - y0
+        fun p(cx: Int, cy: Int) = values[cy * width + cx]
+        val top = p(x0, y0) + (p(x1, y0) - p(x0, y0)) * fx
+        val bottom = p(x0, y1) + (p(x1, y1) - p(x0, y1)) * fx
+        return top + (bottom - top) * fy
+    }
+
+    /** A copy with a 3 × 3 box blur, to soften the stair-steps of a low-resolution mask. */
+    fun blurred(): PersonMask {
+        val out = FloatArray(values.size)
+        for (y in 0 until height) for (x in 0 until width) {
+            var sum = 0f
+            var n = 0
+            for (dy in -1..1) for (dx in -1..1) {
+                val cx = x + dx
+                val cy = y + dy
+                if (cx in 0 until width && cy in 0 until height) {
+                    sum += values[cy * width + cx]
+                    n++
+                }
+            }
+            out[y * width + x] = sum / n
+        }
+        return PersonMask(width, height, out)
     }
 
     /** The mask as ARGB pixels with the mask in alpha, for the preview shader. */
-    fun toAlphaPixels(): IntArray = IntArray(values.size) { (values[it] * 255f + 0.5f).toInt() shl 24 }
+    fun toAlphaPixels(): IntArray = IntArray(values.size) { (values[it].coerceIn(0f, 1f) * 255f + 0.5f).toInt() shl 24 }
 
     companion object {
-        /** From a segmentation grid of class indices, marking [personClass] cells. */
+        /** From a square segmentation grid of class indices, marking [personClass] cells. */
         fun fromLabels(labels: ByteArray, size: Int, personClass: Int) =
-            PersonMask(size, FloatArray(labels.size) { if ((labels[it].toInt() and 0xFF) == personClass) 1f else 0f })
+            PersonMask(size, size, FloatArray(labels.size) { if ((labels[it].toInt() and 0xFF) == personClass) 1f else 0f })
     }
 }
 

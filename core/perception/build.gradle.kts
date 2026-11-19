@@ -9,6 +9,7 @@ android {
 
 dependencies {
     api(project(":core:model"))
+    api(project(":core:look"))
     implementation(project(":core:camera"))
     implementation(libs.mediapipe.tasks.vision)
     implementation(libs.litert)

@@ -1,16 +1,135 @@
 package dev.phycam.feature.review
 
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.annotation.RequiresApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import dev.phycam.core.gallery.editPixels
+import dev.phycam.core.gallery.loadPhoto
+import dev.phycam.core.gallery.saveEditedCopy
+import dev.phycam.core.look.LookPreset
+import dev.phycam.core.look.Lut
+import dev.phycam.core.look.PersonMask
+import dev.phycam.core.look.StudioLight
+import dev.phycam.core.look.applyProtected
+import dev.phycam.core.perception.PersonSegmenter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/** Post-capture review: looks, studio light and tips. Built in milestones 3 and 4. */
+/**
+ * After the shot: try studio lights on the photo with the chosen [look], then Done saves an edited copy
+ * (light first, then the look) next to the untouched original.
+ */
+@RequiresApi(Build.VERSION_CODES.P)
 @Composable
-fun ReviewScreen(modifier: Modifier = Modifier) {
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text("Review")
+fun ReviewScreen(photo: Uri, look: LookPreset, onDone: () -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val lut = remember(look) { Lut.of(look) }
+    var base by remember { mutableStateOf<Bitmap?>(null) }
+    var mask by remember { mutableStateOf<PersonMask?>(null) }
+    var light by remember { mutableStateOf(StudioLight.OFF) }
+    var shown by remember { mutableStateOf<Bitmap?>(null) }
+    var saving by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = !saving, onBack = onDone)
+
+    LaunchedEffect(photo) {
+        withContext(Dispatchers.Default) {
+            val bitmap = loadPhoto(context, photo, maxSide = PREVIEW_SIDE)
+            base = bitmap
+            mask = PersonSegmenter(context).use { it.mask(bitmap) }
+        }
+    }
+    LaunchedEffect(base, mask, light) {
+        val b = base ?: return@LaunchedEffect
+        val m = mask ?: return@LaunchedEffect
+        shown = withContext(Dispatchers.Default) {
+            b.copy(Bitmap.Config.ARGB_8888, true).apply { editPixels(edit(light, lut, m)) }
+        }
+    }
+
+    Box(modifier.fillMaxSize().background(Color.Black)) {
+        val image = shown ?: base
+        if (image != null) {
+            Image(image.asImageBitmap(), contentDescription = "Photo", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+        }
+        if (shown == null || saving) CircularProgressIndicator(Modifier.align(Alignment.Center))
+
+        Column(
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                for (option in StudioLight.entries) {
+                    FilterChip(selected = option == light, onClick = { light = option }, label = { Text(option.label) })
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = onDone, enabled = !saving, modifier = Modifier.weight(1f)) { Text("Keep original") }
+                Button(
+                    enabled = !saving && mask != null,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        if (light == StudioLight.OFF && look == LookPreset.NATURAL) return@Button onDone()
+                        val m = mask ?: return@Button
+                        saving = true
+                        scope.launch {
+                            val copy = withContext(Dispatchers.Default) {
+                                saveEditedCopy(context, photo, suffix(light, look), edit(light, lut, m))
+                            }
+                            Toast.makeText(context, if (copy != null) "Saved" else "Couldn't save the edited copy", Toast.LENGTH_SHORT).show()
+                            onDone()
+                        }
+                    },
+                ) { Text("Save") }
+            }
+        }
     }
 }
+
+/** Light first, then the look, keeping skin inside the person natural. */
+private fun edit(light: StudioLight, lut: Lut, mask: PersonMask) = { argb: Int, u: Float, v: Float ->
+    val person = mask.at(u, v)
+    lut.applyProtected(light.apply(argb, person), person)
+}
+
+private fun suffix(light: StudioLight, look: LookPreset) =
+    listOf(light.takeIf { it != StudioLight.OFF }?.name, look.takeIf { it != LookPreset.NATURAL }?.name)
+        .filterNotNull().joinToString("_").lowercase()
+
+private const val PREVIEW_SIDE = 1440

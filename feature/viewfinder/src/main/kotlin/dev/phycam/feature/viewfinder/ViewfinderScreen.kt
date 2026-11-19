@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.RectF
+import android.net.Uri
 import android.os.Build
 import android.speech.tts.TextToSpeech
 import android.widget.Toast
@@ -67,7 +68,6 @@ import dev.phycam.core.coach.isCloseUp
 import dev.phycam.core.coach.phrase
 import dev.phycam.core.coach.rankPoses
 import dev.phycam.core.coach.suggestLook
-import dev.phycam.core.gallery.saveLookCopy
 import dev.phycam.core.look.LookPreset
 import dev.phycam.core.look.Lut
 import dev.phycam.core.look.PersonMask
@@ -94,7 +94,7 @@ private val requiredPermissions = buildList {
 
 /** Camera screen: live preview with the level guide and the pose skeleton on top. */
 @Composable
-fun ViewfinderScreen(modifier: Modifier = Modifier) {
+fun ViewfinderScreen(onCaptured: (Uri, LookPreset) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     fun allGranted() = requiredPermissions.all {
         ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
@@ -106,7 +106,7 @@ fun ViewfinderScreen(modifier: Modifier = Modifier) {
     LaunchedEffect(Unit) { if (!granted) launcher.launch(requiredPermissions.toTypedArray()) }
 
     if (granted) {
-        CameraWithOverlay(modifier)
+        CameraWithOverlay(onCaptured, modifier)
     } else {
         Column(
             modifier = modifier.fillMaxSize().padding(24.dp),
@@ -120,7 +120,7 @@ fun ViewfinderScreen(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun CameraWithOverlay(modifier: Modifier) {
+private fun CameraWithOverlay(onCaptured: (Uri, LookPreset) -> Unit, modifier: Modifier) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val sensors by remember { context.orientationFlow() }
@@ -289,20 +289,12 @@ private fun CameraWithOverlay(modifier: Modifier) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Shutter(enabled = capture != null) {
                     val chosen = look
-                    val chosenLut = lut
-                    val chosenMask = personMask
                     capture?.saveToGallery(context) { uri ->
-                        if (uri == null || chosen == LookPreset.NATURAL || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                        if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            onCaptured(uri, chosen)
+                        } else {
                             Toast.makeText(context, if (uri != null) "Saved" else "Couldn't save the photo", Toast.LENGTH_SHORT).show()
-                            return@saveToGallery
                         }
-                        Thread {
-                            val copy = saveLookCopy(context, uri, chosenLut, chosen.name.lowercase(), chosenMask)
-                            previewView.post {
-                                val text = if (copy != null) "Saved with ${chosen.label}" else "Saved, but the ${chosen.label} copy failed"
-                                Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
-                            }
-                        }.start()
                     }
                 }
                 TextButton(

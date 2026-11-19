@@ -7,6 +7,5 @@ android {
 }
 
 dependencies {
-    implementation(project(":core:look"))
     implementation(libs.androidx.core.ktx)
 }

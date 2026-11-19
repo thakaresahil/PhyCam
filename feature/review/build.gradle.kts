@@ -11,4 +11,6 @@ dependencies {
     implementation(project(":core:ui"))
     implementation(project(":core:look"))
     implementation(project(":core:gallery"))
+    implementation(project(":core:perception"))
+    implementation(libs.androidx.activity.compose)
 }

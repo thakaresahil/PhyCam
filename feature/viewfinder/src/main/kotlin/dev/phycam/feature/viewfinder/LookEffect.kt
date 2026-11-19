@@ -21,7 +21,7 @@ uniform shader content;
 uniform shader lut;
 uniform float size;
 uniform shader mask;
-uniform float maskSize;
+uniform float2 maskSize;
 uniform float4 frame;
 uniform float mirrored;
 uniform float skinKeep;
@@ -57,8 +57,8 @@ half4 main(float2 p) {
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 internal fun lookEffect(lut: Lut, person: PersonMask?, frame: RectF, mirrored: Boolean): RenderEffect {
     val strip = Bitmap.createBitmap(lut.toStrip(), lut.size * lut.size, lut.size, Bitmap.Config.ARGB_8888)
-    val mask = person ?: PersonMask(1, FloatArray(1))
-    val maskBitmap = Bitmap.createBitmap(mask.toAlphaPixels(), mask.size, mask.size, Bitmap.Config.ARGB_8888)
+    val mask = person ?: PersonMask(1, 1, FloatArray(1))
+    val maskBitmap = Bitmap.createBitmap(mask.toAlphaPixels(), mask.width, mask.height, Bitmap.Config.ARGB_8888)
     fun linear(bitmap: Bitmap) = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
         filterMode = BitmapShader.FILTER_MODE_LINEAR
     }
@@ -66,7 +66,7 @@ internal fun lookEffect(lut: Lut, person: PersonMask?, frame: RectF, mirrored: B
         setInputShader("lut", linear(strip))
         setFloatUniform("size", lut.size.toFloat())
         setInputShader("mask", linear(maskBitmap))
-        setFloatUniform("maskSize", mask.size.toFloat())
+        setFloatUniform("maskSize", mask.width.toFloat(), mask.height.toFloat())
         setFloatUniform("frame", frame.left, frame.top, frame.width(), frame.height())
         setFloatUniform("mirrored", if (mirrored) 1f else 0f)
         setFloatUniform("skinKeep", SKIN_KEEP)
