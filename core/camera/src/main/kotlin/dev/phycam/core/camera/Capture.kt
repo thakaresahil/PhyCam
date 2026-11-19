@@ -22,7 +22,8 @@ fun ImageCapture.saveToGallery(context: Context, onResult: (Uri?) -> Unit) {
         context.contentResolver,
         MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
         values,
-    ).build()
+    ).setMetadata(ImageCapture.Metadata().apply { isReversedHorizontal = false }) // selfies save as others see you, not mirrored
+        .build()
     takePicture(
         output,
         ContextCompat.getMainExecutor(context),

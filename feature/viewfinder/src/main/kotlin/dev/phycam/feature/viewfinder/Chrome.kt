@@ -69,6 +69,12 @@ import dev.phycam.core.look.LookPreset
 import dev.phycam.core.look.Lut
 import dev.phycam.core.look.StudioLight
 import dev.phycam.core.model.BodyPart
+import dev.phycam.core.model.Stage
+import dev.phycam.core.model.StageStatus
+import kotlinx.coroutines.delay
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Popup
 import dev.phycam.core.poselib.PoseTemplate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -97,26 +103,73 @@ private fun RoundIcon(image: ImageVector, description: String, tint: Color = Col
     ) { Icon(image, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp)) }
 }
 
-/** Settings, coach level and voice, in the band above the photo. */
+/** Settings, coach level and voice in the band above the photo, with the stage dots in the middle. */
 @Composable
-internal fun TopBar(mode: CoachMode, voiceOn: Boolean, onSettings: () -> Unit, onMode: () -> Unit, onVoice: () -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        RoundIcon(Icons.Filled.Settings, "Settings", onClick = onSettings)
-        Spacer(Modifier.weight(1f))
-        // Coach level is one tap away: full (accent), subtle (white), off (dim).
-        Row(
-            Modifier.clip(RoundedCornerShape(20.dp)).background(if (mode == CoachMode.FULL) Accent else Color.White.copy(alpha = 0.12f))
-                .clickable(onClick = onMode).padding(horizontal = 12.dp, vertical = 8.dp)
-                .semantics { contentDescription = "${mode.label}, tap to change" },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            val ink = if (mode == CoachMode.FULL) Color.Black else Color.White.copy(alpha = if (mode == CoachMode.OFF) 0.5f else 1f)
-            Icon(Icons.Filled.Face, contentDescription = null, tint = ink, modifier = Modifier.size(18.dp))
-            Text(mode.short, color = ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+internal fun TopBar(
+    mode: CoachMode,
+    voiceOn: Boolean,
+    stages: Map<Stage, StageStatus>,
+    onSettings: () -> Unit,
+    onMode: () -> Unit,
+    onVoice: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            RoundIcon(Icons.Filled.Settings, "Settings", onClick = onSettings)
+            Spacer(Modifier.weight(1f))
+            // Coach level is one tap away: full (accent), subtle (white), off (dim).
+            Row(
+                Modifier.clip(RoundedCornerShape(20.dp)).background(if (mode == CoachMode.FULL) Accent else Color.White.copy(alpha = 0.12f))
+                    .clickable(onClick = onMode).padding(horizontal = 12.dp, vertical = 8.dp)
+                    .semantics { contentDescription = "${mode.label}, tap to change" },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val ink = if (mode == CoachMode.FULL) Color.Black else Color.White.copy(alpha = if (mode == CoachMode.OFF) 0.5f else 1f)
+                Icon(Icons.Filled.Face, contentDescription = null, tint = ink, modifier = Modifier.size(18.dp))
+                Text(mode.short, color = ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
+            Spacer(Modifier.width(10.dp))
+            RoundIcon(if (voiceOn) VolumeOn else VolumeOff, if (voiceOn) "Turn voice off" else "Turn voice on", onClick = onVoice)
         }
-        Spacer(Modifier.width(10.dp))
-        RoundIcon(if (voiceOn) VolumeOn else VolumeOff, if (voiceOn) "Turn voice off" else "Turn voice on", onClick = onVoice)
+        StageDots(stages, Modifier.align(Alignment.Center))
+    }
+}
+
+/** One dot per coaching stage that is on: amber while it is being coached, green once done, grey waiting. */
+@Composable
+internal fun StageDots(stages: Map<Stage, StageStatus>, modifier: Modifier = Modifier) {
+    var tip by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(tip) {
+        if (tip != null) {
+            delay(2_000)
+            tip = null
+        }
+    }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            for ((stage, status) in stages) {
+                if (status == StageStatus.OFF) continue
+                val name = stage.name.lowercase().replaceFirstChar { it.uppercase() }
+                val (color, size) = when (status) {
+                    StageStatus.ACTIVE -> Accent to 9.dp
+                    StageStatus.DONE -> Good to 7.dp
+                    else -> Color(0xFF555555) to 7.dp
+                }
+                // A 12 dp slot leaves the 5 dp gap between 7 dp dots, and a taller tap area.
+                Box(
+                    Modifier.size(width = 12.dp, height = 32.dp).clickable { tip = "$name: ${status.name.lowercase()}" }
+                        .semantics { contentDescription = "$name ${status.name.lowercase()}" },
+                    contentAlignment = Alignment.Center,
+                ) { Box(Modifier.size(size).clip(CircleShape).background(color)) }
+            }
+        }
+        tip?.let {
+            Popup(alignment = Alignment.TopCenter, offset = IntOffset(0, with(LocalDensity.current) { 34.dp.roundToPx() })) {
+                Text(it, color = Color.White, fontSize = 12.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.75f)).padding(horizontal = 10.dp, vertical = 4.dp))
+            }
+        }
     }
 }
 
@@ -137,7 +190,7 @@ internal fun CuePill(score: Float?, cue: String?, modifier: Modifier = Modifier)
 
 /** Round zoom buttons for the lens steps the camera supports; CameraX switches lenses as zoom crosses them. */
 @Composable
-internal fun ZoomButtons(camera: Camera, modifier: Modifier = Modifier) {
+internal fun ZoomButtons(camera: Camera, hint: Float?, modifier: Modifier = Modifier) {
     val zoom = camera.cameraInfo.zoomState.observeAsState().value ?: return
     val steps = listOf(zoom.minZoomRatio, 1f, 2f, 5f).filter { it in zoom.minZoomRatio..zoom.maxZoomRatio }.distinct()
     if (steps.size < 2) return
@@ -148,8 +201,11 @@ internal fun ZoomButtons(camera: Camera, modifier: Modifier = Modifier) {
     ) {
         for (step in steps) {
             val on = step == selected
+            // The coach's suggested lens gets an amber ring and label.
+            val hinted = hint == step
             Box(
                 Modifier.size(36.dp).clip(CircleShape).background(if (on) Color.White.copy(alpha = 0.9f) else Color.Transparent)
+                    .border(2.dp, if (hinted) Accent else Color.Transparent, CircleShape)
                     .clickable {
                         selected = step
                         camera.cameraControl.setZoomRatio(step)
@@ -157,7 +213,7 @@ internal fun ZoomButtons(camera: Camera, modifier: Modifier = Modifier) {
                 contentAlignment = Alignment.Center,
             ) {
                 val label = if (step < 1f) ".%d".format((step * 10).toInt()) else "${step.toInt()}${if (on) "×" else ""}"
-                Text(label, color = if (on) Color.Black else Color.White, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal)
+                Text(label, color = if (hinted) Accent else if (on) Color.Black else Color.White, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal)
             }
         }
     }

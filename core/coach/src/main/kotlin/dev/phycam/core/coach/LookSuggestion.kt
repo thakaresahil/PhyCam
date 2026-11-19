@@ -21,3 +21,23 @@ fun suggestLook(coverage: Map<String, Float>): LookPreset {
 }
 
 private const val MIN_SHARE = 0.3
+
+/** Keeps the suggested look until another one wins [wins] scene updates in a row (about 3 s), so it never flickers. */
+class LookHysteresis(private val wins: Int = 6) {
+    var look: LookPreset? = null
+        private set
+    private var challenger: LookPreset? = null
+    private var streak = 0
+
+    fun update(suggested: LookPreset): LookPreset {
+        val current = look ?: suggested.also { look = it }
+        if (suggested == current) {
+            streak = 0
+            return current
+        }
+        streak = if (suggested == challenger) streak + 1 else 1
+        challenger = suggested
+        if (streak >= wins) look = suggested
+        return look!!
+    }
+}

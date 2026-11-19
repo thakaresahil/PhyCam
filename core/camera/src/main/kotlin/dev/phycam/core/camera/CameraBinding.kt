@@ -53,7 +53,12 @@ fun bindCamera(
             .also { it.setAnalyzer(analysisExecutor, analyzer) }
 
         val capture = ImageCapture.Builder()
-            .setResolutionSelector(ResolutionSelector.Builder().setAspectRatioStrategy(aspect).build())
+            .setResolutionSelector(
+                ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(aspect)
+                    .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+                    .build(),
+            )
             .build()
 
         provider.unbindAll()

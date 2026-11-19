@@ -97,13 +97,15 @@ internal fun Overlay(
  * Where the photo sits on screen: the preview is FIT_CENTER, so the whole frame is visible.
  * The selfie preview is mirrored, so model coordinates are flipped to match it.
  */
-private class Frame(scope: DrawScope, aspect: Float, private val mirrored: Boolean) {
+internal class Frame(scope: DrawScope, aspect: Float, private val mirrored: Boolean) {
     val width = min(scope.size.width, scope.size.height * aspect)
     val height = width / aspect
     val left = (scope.size.width - width) / 2
     val top = (scope.size.height - height) / 2
 
-    fun point(l: Landmark) = Offset(left + (if (mirrored) 1 - l.x else l.x) * width, top + l.y * height)
+    fun point(l: Landmark) = point(l.x, l.y)
+
+    fun point(x: Float, y: Float) = Offset(left + (if (mirrored) 1 - x else x) * width, top + y * height)
 }
 
 private fun DrawScope.drawEdgeCuts(pose: List<Landmark>, f: Frame, mirrored: Boolean) {

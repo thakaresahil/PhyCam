@@ -17,4 +17,14 @@ class LookSuggestionTest {
         assertThat(suggestLook(mapOf("person" to 0.8f, "wall" to 0.1f))).isEqualTo(LookPreset.NATURAL)
         assertThat(suggestLook(emptyMap())).isEqualTo(LookPreset.NATURAL)
     }
+
+    @Test
+    fun `the look switches only after the new one wins six updates in a row`() {
+        val hold = LookHysteresis()
+        assertThat(hold.update(LookPreset.WARM_FILM)).isEqualTo(LookPreset.WARM_FILM)
+        repeat(5) { assertThat(hold.update(LookPreset.NATURAL)).isEqualTo(LookPreset.WARM_FILM) }
+        hold.update(LookPreset.WARM_FILM) // breaks the streak
+        repeat(5) { assertThat(hold.update(LookPreset.NATURAL)).isEqualTo(LookPreset.WARM_FILM) }
+        assertThat(hold.update(LookPreset.NATURAL)).isEqualTo(LookPreset.NATURAL)
+    }
 }

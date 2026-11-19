@@ -22,4 +22,11 @@ class SensorStateTest {
     fun `phone lying flat is not upright`() {
         assertThat(SensorState.fromGravity(0f, 0.2f, 9.8f).isUpright).isFalse()
     }
+
+    @Test
+    fun `screen tipped toward the sky points the back camera down`() {
+        // Top of the phone leaned 10° away from the photographer: gravity's "up" gains a +z part.
+        val state = SensorState.fromGravity(0f, 9.81f * 0.98481f, 9.81f * 0.17365f)
+        assertThat(state.cameraTiltDegrees).isWithin(0.1f).of(-10f)
+    }
 }

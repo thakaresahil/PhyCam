@@ -48,14 +48,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.phycam.core.camera.bindCamera
 import dev.phycam.core.camera.unbindCamera
 import dev.phycam.core.camera.saveToGallery
-import dev.phycam.core.coach.CueGate
-import dev.phycam.core.coach.PoseMatch
-import dev.phycam.core.coach.PoseMatcher
-import dev.phycam.core.coach.STEP_BACK
-import dev.phycam.core.coach.closeUpTip
-import dev.phycam.core.coach.edgeCuts
-import dev.phycam.core.coach.isCloseUp
-import dev.phycam.core.coach.phrase
+import dev.phycam.core.camera.lensState
+import dev.phycam.core.coach.BodyMatchRule
+import dev.phycam.core.coach.CoachEngine
+import dev.phycam.core.coach.CoachInput
+import dev.phycam.core.coach.CropRule
+import dev.phycam.core.coach.FaceBasicRule
+import dev.phycam.core.coach.LookHysteresis
+import dev.phycam.core.coach.PlacementRule
 import dev.phycam.core.coach.analysisPace
 import dev.phycam.core.coach.rankPoses
 import dev.phycam.core.coach.suggestLook
@@ -66,7 +66,15 @@ import dev.phycam.core.look.StudioLight
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.unit.sp
+import dev.phycam.core.model.CoachState
+import dev.phycam.core.model.LensState
+import dev.phycam.core.model.Target
 import dev.phycam.core.model.SensorState
+import dev.phycam.core.model.Stage
+import dev.phycam.core.model.StageStatus
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import dev.phycam.core.model.SessionFrame
 import dev.phycam.core.perception.PoseDetection
 import dev.phycam.core.poselib.PoseLibrary
@@ -91,6 +99,14 @@ internal enum class CoachMode(val label: String, val short: String) {
     FULL("Coach: full", "Full"),
     SUBTLE("Coach: subtle", "Subtle"),
     OFF("Coach: off", "Off"),
+    ;
+
+    /** Placement needs the back camera: the selfie camera's height is the arm's, not a choice. */
+    fun stages(front: Boolean): Set<Stage> = when (this) {
+        FULL -> Stage.entries.toSet() - if (front) setOf(Stage.PLACEMENT) else emptySet()
+        SUBTLE -> setOf(Stage.FRAMING)
+        OFF -> emptySet()
+    }
 }
 
 private val requiredPermissions = buildList {
@@ -135,6 +151,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
     var inferenceMs by remember { mutableStateOf(0L) }
     var sceneInfo by remember { mutableStateOf("") }
     var heat by remember { mutableStateOf(0) }
+    var lens by remember { mutableStateOf<LensState?>(null) }
     var camera by remember { mutableStateOf<Camera?>(null) }
     var capture by remember { mutableStateOf<ImageCapture?>(null) }
     val previewView = remember {
@@ -146,7 +163,9 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
     }
     var coverage by remember { mutableStateOf(emptyMap<String, Float>()) }
     var pickedLook by remember { mutableStateOf<LookPreset?>(null) }
-    val look = pickedLook ?: suggestLook(coverage)
+    var suggestedLook by remember { mutableStateOf(LookPreset.NATURAL) }
+    val lookHold = remember { LookHysteresis() }
+    val look = pickedLook ?: suggestedLook
     val lut = remember(look) { Lut.of(look) }
     var personMask by remember { mutableStateOf<PersonMask?>(null) }
     var imageAspect by remember { mutableStateOf(3f / 4f) }
@@ -162,8 +181,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
     val suggestions = rankPoses(PoseLibrary.all, coverage).take(SUGGESTIONS)
     val template = PoseLibrary.all.firstOrNull { it.id == pickedId } ?: suggestions.first()
     val currentTemplate by rememberUpdatedState(template)
-    var match by remember { mutableStateOf<PoseMatch?>(null) }
-    var cueText by remember { mutableStateOf<String?>(null) }
+    var coach by remember { mutableStateOf<CoachState?>(null) }
     var front by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(TrayTab.POSE) }
     var light by remember { mutableStateOf(StudioLight.OFF) }
@@ -174,8 +192,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
     fun changeMode(next: CoachMode) {
         mode = next
         prefs.edit().putString(KEY_MODE, next.name).apply()
-        cueText = null
-        match = null
+        coach = null
     }
 
     fun changeVoice(on: Boolean) {
@@ -216,8 +233,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
         sceneExecutor.execute { segmenter.value }
         val sceneBusy = AtomicBoolean(false)
         val closed = AtomicBoolean(false)
-        val matcher = PoseMatcher()
-        val gate = CueGate()
+        val engine = CoachEngine(listOf(PlacementRule(), CropRule(), BodyMatchRule(), FaceBasicRule()))
         val tts = TextToSpeech(context) {}
         var lastSegmentNanos = 0L
         var lastPoseNanos = 0L
@@ -260,6 +276,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
                                 imageAspect = upright.width.toFloat() / upright.height
                                 val shares = segmentation.coverage()
                                 coverage = shares.associate { (name, share) -> name.substringBefore(',').trim() to share }
+                                suggestedLook = lookHold.update(suggestLook(coverage))
                                 sceneInfo = "scene $ms ms: " + shares.take(4)
                                     .joinToString { (name, share) -> "${name.substringBefore(',')} ${(share * 100).toInt()}%" }
                                 sceneBusy.set(false)
@@ -269,23 +286,21 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
                         }
                     }
                     detection = result
-                    val pose = result.pose?.landmarks
-                    val closeUp = pose != null && isCloseUp(pose)
-                    val current = if (pose != null && !closeUp && mode == CoachMode.FULL) matcher.match(pose, currentTemplate.landmarks) else null
-                    match = current
-                    // One cue at a time: close-up tips, then crops at a joint, then the pose itself.
-                    val cue = when {
-                        pose == null || mode == CoachMode.OFF -> null
-                        mode == CoachMode.SUBTLE -> edgeCuts(pose).firstOrNull()?.phrase()
-                        closeUp -> closeUpTip(pose, result.imageWidth.toFloat() / result.imageHeight)
-                        else -> edgeCuts(pose).firstOrNull()?.phrase()
-                            ?: current?.corrections?.firstOrNull()?.phrase()
-                            ?: if (current == null) STEP_BACK else null
-                    }
-                    cueText = cue
-                    gate.update(cue, it.imageInfo.timestamp)?.let { words ->
-                        if (voiceOn) tts.speak(words, TextToSpeech.QUEUE_FLUSH, null, words)
-                    }
+                    lens = camera?.lensState(front)
+                    val state = engine.update(
+                        CoachInput(
+                            pose = result.pose?.landmarks,
+                            imageWidth = result.imageWidth,
+                            imageHeight = result.imageHeight,
+                            sensors = sensors,
+                            lens = lens,
+                            template = currentTemplate.landmarks,
+                            enabledStages = mode.stages(front),
+                            nowNanos = it.imageInfo.timestamp,
+                        ),
+                    )
+                    coach = state
+                    state.speak?.let { words -> if (voiceOn) tts.speak(words, TextToSpeech.QUEUE_FLUSH, null, words) }
                     recorder.write(SessionFrame(it.imageInfo.timestamp, sensors, result.pose))
                 }
             },
@@ -334,6 +349,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
         TopBar(
             mode = mode,
             voiceOn = voiceOn,
+            stages = coach?.stages.orEmpty(),
             onSettings = { showSettings = true },
             onMode = { changeMode(CoachMode.entries[(mode.ordinal + 1) % CoachMode.entries.size]) },
             onVoice = { changeVoice(!voiceOn) },
@@ -351,15 +367,21 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
                 showGrid = grid,
                 modifier = Modifier.fillMaxSize(),
             )
+            Targets(coach, imageAspect, front, Modifier.fillMaxSize())
             CuePill(
-                score = match?.score?.takeIf { mode == CoachMode.FULL },
-                cue = cueText,
+                score = coach?.matchScore,
+                cue = coach?.active?.cue,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp, start = 16.dp, end = 16.dp),
             )
-            camera?.let { ZoomButtons(it, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)) }
+            camera?.let {
+                val hint = (coach?.active?.target as? Target.LensHint)?.zoom
+                ZoomButtons(it, hint, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp))
+            }
             if (debuggable) {
                 Text(
-                    text = "pose ${inferenceMs} ms, heat $heat\n$sceneInfo",
+                    text = "pose ${inferenceMs} ms, heat $heat, pitch ${sensors.pitchDegrees.toInt()}°" +
+                        lens?.let { l -> ", f ${l.focalMm} mm ${l.sensorWidthMm}×${l.sensorHeightMm} mm ${l.eq35.toInt()} mm-eq" }.orEmpty() +
+                        "\n$sceneInfo",
                     color = Color.White,
                     fontSize = 10.sp,
                     modifier = Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 60.dp),
@@ -379,14 +401,13 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
             modifier = Modifier.padding(top = 14.dp),
         )
         ShutterRow(
-            match = match?.score?.takeIf { mode == CoachMode.FULL },
+            match = coach?.matchScore,
             enabled = capture != null,
             onShutter = ::takePhoto,
             front = front,
             onFlip = {
                 detection = null
-                match = null
-                cueText = null
+                coach = null
                 front = !front
             },
             modifier = Modifier.padding(vertical = 18.dp),
@@ -418,8 +439,17 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
         )
     }
 
+    // A haptic tick each time another stage locks.
+    val haptics = LocalHapticFeedback.current
+    var lockedCount by remember { mutableIntStateOf(0) }
+    val nowLocked = coach?.stages?.count { it.value == StageStatus.DONE } ?: 0
+    LaunchedEffect(nowLocked) {
+        if (nowLocked > lockedCount) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        lockedCount = nowLocked
+    }
+
     // Auto-capture: once the pose has matched well for a full second, take the photo.
-    val matched = autoCapture && mode == CoachMode.FULL && (match?.score ?: 0f) >= AUTO_CAPTURE_SCORE
+    val matched = autoCapture && mode == CoachMode.FULL && (coach?.matchScore ?: 0f) >= AUTO_CAPTURE_SCORE
     LaunchedEffect(matched) {
         if (!matched) return@LaunchedEffect
         delay(1_000)

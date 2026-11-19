@@ -18,6 +18,9 @@ data class SensorState(
     /** Roll only means something while the phone is held roughly upright. */
     val isUpright: Boolean get() = abs(pitchDegrees) < MAX_UPRIGHT_PITCH
 
+    /** The back camera's tilt above the horizon: pitch is positive when the screen faces up, which points the lens down. */
+    val cameraTiltDegrees: Float get() = -pitchDegrees
+
     companion object {
         private const val MAX_UPRIGHT_PITCH = 60f
 
