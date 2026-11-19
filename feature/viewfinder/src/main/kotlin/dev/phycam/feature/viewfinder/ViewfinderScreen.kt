@@ -64,6 +64,9 @@ import dev.phycam.core.coach.edgeCuts
 import dev.phycam.core.coach.isCloseUp
 import dev.phycam.core.coach.phrase
 import dev.phycam.core.coach.rankPoses
+import dev.phycam.core.gallery.saveLookCopy
+import dev.phycam.core.look.LookPreset
+import dev.phycam.core.look.Lut
 import dev.phycam.core.poselib.PoseTemplate
 import dev.phycam.core.model.SensorState
 import dev.phycam.core.model.SessionFrame
@@ -122,7 +125,20 @@ private fun CameraWithOverlay(modifier: Modifier) {
     var sceneInfo by remember { mutableStateOf("") }
     var camera by remember { mutableStateOf<Camera?>(null) }
     var capture by remember { mutableStateOf<ImageCapture?>(null) }
-    val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FIT_CENTER } }
+    val previewView = remember {
+        PreviewView(context).apply {
+            scaleType = PreviewView.ScaleType.FIT_CENTER
+            // A TextureView-backed preview, so the look can be drawn over it as a render effect.
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        }
+    }
+    var look by remember { mutableStateOf(LookPreset.NATURAL) }
+    val lut = remember(look) { Lut.of(look) }
+    LaunchedEffect(lut) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            previewView.setRenderEffect(if (look == LookPreset.NATURAL) null else lookEffect(lut))
+        }
+    }
     val recorder = remember { SessionRecorder(context.getExternalFilesDir(null)) }
     var recording by remember { mutableStateOf(false) }
     val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
@@ -241,12 +257,24 @@ private fun CameraWithOverlay(modifier: Modifier) {
                 )
             }
             PosePicker(suggestions, selected = template.id) { pickedId = it }
+            LookPicker(selected = look) { look = it }
             camera?.let { ZoomChips(it) }
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Shutter(enabled = capture != null) {
+                    val chosen = look
+                    val chosenLut = lut
                     capture?.saveToGallery(context) { uri ->
-                        Toast.makeText(context, if (uri != null) "Saved" else "Couldn't save the photo", Toast.LENGTH_SHORT)
-                            .show()
+                        if (uri == null || chosen == LookPreset.NATURAL || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                            Toast.makeText(context, if (uri != null) "Saved" else "Couldn't save the photo", Toast.LENGTH_SHORT).show()
+                            return@saveToGallery
+                        }
+                        Thread {
+                            val copy = saveLookCopy(context, uri, chosenLut, chosen.name.lowercase())
+                            previewView.post {
+                                val text = if (copy != null) "Saved with ${chosen.label}" else "Saved, but the ${chosen.label} copy failed"
+                                Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+                            }
+                        }.start()
                     }
                 }
                 TextButton(
@@ -260,6 +288,18 @@ private fun CameraWithOverlay(modifier: Modifier) {
                         .semantics { contentDescription = if (front) "Switch to back camera" else "Switch to selfie camera" },
                 ) { Text(if (front) "Back" else "Selfie", color = Color.White) }
             }
+        }
+    }
+}
+
+@Composable
+private fun LookPicker(selected: LookPreset, onPick: (LookPreset) -> Unit) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+    ) {
+        for (preset in LookPreset.entries) {
+            FilterChip(selected = preset == selected, onClick = { onPick(preset) }, label = { Text(preset.label) })
         }
     }
 }
