@@ -1,6 +1,7 @@
 package dev.phycam.feature.viewfinder
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.RectF
@@ -84,6 +85,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 private const val SEGMENT_INTERVAL_NANOS = 500_000_000L
 private const val SUGGESTIONS = 3
+private const val KEY_VOICE = "voice"
 
 private val requiredPermissions = buildList {
     add(Manifest.permission.CAMERA)
@@ -144,6 +146,8 @@ private fun CameraWithOverlay(modifier: Modifier) {
     val recorder = remember { SessionRecorder(context.getExternalFilesDir(null)) }
     var recording by remember { mutableStateOf(false) }
     val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+    val prefs = remember { context.getSharedPreferences("phycam", Context.MODE_PRIVATE) }
+    var voiceOn by remember { mutableStateOf(prefs.getBoolean(KEY_VOICE, true)) }
     var pickedId by remember { mutableStateOf<String?>(null) }
     val suggestions = rankPoses(PoseLibrary.all, coverage).take(SUGGESTIONS)
     val template = PoseLibrary.all.firstOrNull { it.id == pickedId } ?: suggestions.first()
@@ -216,7 +220,7 @@ private fun CameraWithOverlay(modifier: Modifier) {
                     }
                     cueText = cue
                     gate.update(cue, it.imageInfo.timestamp)?.let { words ->
-                        tts.speak(words, TextToSpeech.QUEUE_FLUSH, null, words)
+                        if (voiceOn) tts.speak(words, TextToSpeech.QUEUE_FLUSH, null, words)
                     }
                     recorder.write(SessionFrame(it.imageInfo.timestamp, sensors, result.pose))
                 }
@@ -247,6 +251,14 @@ private fun CameraWithOverlay(modifier: Modifier) {
             color = Color.White,
             modifier = Modifier.align(Alignment.TopStart).padding(top = 48.dp, start = 16.dp),
         )
+        TextButton(
+            onClick = {
+                voiceOn = !voiceOn
+                prefs.edit().putBoolean(KEY_VOICE, voiceOn).apply()
+            },
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 84.dp, end = 8.dp)
+                .semantics { contentDescription = if (voiceOn) "Turn voice off" else "Turn voice on" },
+        ) { Text(if (voiceOn) "Voice on" else "Voice off", color = Color.White) }
         if (debuggable) {
             TextButton(
                 onClick = {
