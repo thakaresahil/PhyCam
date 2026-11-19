@@ -136,6 +136,8 @@ private const val KEY_AUTO = "auto_capture"
 private const val KEY_LOCATION_ASKED = "location_asked"
 /** Eye spacing, as a share of frame width, from which the face is big enough for the face mesh. */
 private const val FACE_MIN_EYES = 0.04f
+/** Gyroscope speed (rad/s) under which the phone counts as held steady. */
+private const val STEADY = 0.1f
 private const val TIMER_MS = 5_000L
 private const val RECORD_POSE_MS = 5_000L
 
@@ -467,8 +469,10 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
                         val box = currentFace?.let(::faceBox)
                         m.update(box?.let { b -> (b.left + b.right) / 2 }, box?.let { b -> (b.top + b.bottom) / 2 }, it.imageInfo.rotationDegrees, faceLight?.clipped ?: 0f, start)
                         // A moving subject gets short exposures; let go at half the speed so it does not flap.
+                        // Not for selfies or a shaking phone: there the frame moves with the phone, and switching
+                        // the frame rate back and forth made the selfie preview stutter.
                         val speed = lastPose?.let { (t, p) -> pose?.let { now -> bodySpeed(p, now, upright.width.toFloat() / upright.height, it.imageInfo.timestamp - t) } }
-                        val fast = speed != null && (speed > FAST_BODY || (fixedFps && speed > FAST_BODY / 2))
+                        val fast = !front && sensors.shake < STEADY && speed != null && (speed > FAST_BODY || (fixedFps && speed > FAST_BODY / 2))
                         if (fast != fixedFps) {
                             fixedFps = fast
                             cam.holdThirtyFps(fast)
