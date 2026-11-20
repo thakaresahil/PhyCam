@@ -51,6 +51,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.phycam.core.gallery.PendingPhotos
+import dev.phycam.core.gallery.EditRecipe
+import dev.phycam.core.coach.ReviewNotes
+import java.io.File
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.mutableIntStateOf
 import dev.phycam.core.gallery.editPixels
 import dev.phycam.core.gallery.loadPhoto
 import dev.phycam.core.gallery.saveEditedCopy
@@ -67,11 +73,23 @@ import kotlinx.coroutines.withContext
 
 /**
  * After the shot: try light recipes on the photo with the chosen [look], drag the light puck and set the
- * strength; Save writes an edited copy (relight, then the look) next to the untouched original.
+ * strength; Save writes an edited copy (relight, then the look) next to the untouched original, with
+ * its recipe. [edit] reopens an earlier edit of [photo] (always the original). After a live shot,
+ * [notes] and the Prompt [burst] (with the frame saved as [photo] at [bestFrame]) show on a card.
  */
 @RequiresApi(Build.VERSION_CODES.P)
 @Composable
-fun ReviewScreen(photo: Uri, look: LookPreset, initialLight: Relight, onDone: () -> Unit, modifier: Modifier = Modifier) {
+fun ReviewScreen(
+    photo: Uri,
+    look: LookPreset,
+    initialLight: Relight,
+    onDone: () -> Unit,
+    modifier: Modifier = Modifier,
+    notes: ReviewNotes? = null,
+    burst: List<File> = emptyList(),
+    bestFrame: Int = 0,
+    edit: EditRecipe? = null,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lut = remember(look) { Lut.of(look) }
@@ -79,16 +97,19 @@ fun ReviewScreen(photo: Uri, look: LookPreset, initialLight: Relight, onDone: ()
     var maps by remember { mutableStateOf<RelightMaps?>(null) }
     var recipe by remember { mutableStateOf(initialLight) }
     var puck by remember { mutableStateOf(Offset.Zero) }
-    var strength by remember { mutableFloatStateOf(Relight.DEFAULT_STRENGTH) }
+    var strength by remember { mutableFloatStateOf(edit?.strength ?: Relight.DEFAULT_STRENGTH) }
     var shown by remember { mutableStateOf<Bitmap?>(null) }
-    var saving by remember { mutableStateOf(false) }
+    var original by remember { mutableStateOf(false) }
+    var frame by remember { mutableIntStateOf(bestFrame) }
+    // Bumped when another burst frame is written over the photo, to reload it.
+    var frameWrites by remember { mutableIntStateOf(0) }
     val gpu = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     // A Fusion photo starts as its sharpest frame; reload when the merged version replaces it.
     val finishing = photo in PendingPhotos.uris.collectAsState().value
 
-    BackHandler(enabled = !saving, onBack = onDone)
+    BackHandler(onBack = onDone)
 
-    LaunchedEffect(photo, finishing) {
+    LaunchedEffect(photo, finishing, frameWrites) {
         withContext(Dispatchers.Default) {
             val bitmap = loadPhoto(context, photo, maxSide = PREVIEW_SIDE)
             base = bitmap
@@ -99,7 +120,7 @@ fun ReviewScreen(photo: Uri, look: LookPreset, initialLight: Relight, onDone: ()
             val pixels = IntArray(grid.width * grid.height).also { grid.getPixels(it, 0, grid.width, 0, 0, grid.width, grid.height) }
             val built = RelightMaps.build(pixels, grid.width, grid.height, mattes, face)
             grid.recycle()
-            puck = initialLight.defaultPuck(built.face, aspect(bitmap)).let { Offset(it.first, it.second) }
+            puck = if (edit != null) Offset(edit.puckX, edit.puckY) else initialLight.defaultPuck(built.face, aspect(bitmap)).let { Offset(it.first, it.second) }
             maps = built
         }
     }
@@ -135,17 +156,31 @@ fun ReviewScreen(photo: Uri, look: LookPreset, initialLight: Relight, onDone: ()
                 }
                 detectDragGestures(onDragStart = ::place) { change, _ -> place(change.position) }
             }
+            // Hold to see the photo as shot; a drag cancels the hold, so it never fights the light puck.
+            val holdOriginal = Modifier.pointerInput(image) {
+                detectTapGestures(onPress = {
+                    val show = scope.launch {
+                        delay(HOLD_MS)
+                        original = true
+                    }
+                    tryAwaitRelease()
+                    show.cancel()
+                    original = false
+                })
+            }
             val m = maps
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && preview != null && m != null) {
-                Canvas(Modifier.fillMaxSize().then(dragLight).semantics { contentDescription = "Photo" }) {
+            if (original) {
+                Image(image.asImageBitmap(), "Original photo", Modifier.fillMaxSize().then(holdOriginal), contentScale = ContentScale.Fit)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && preview != null && m != null) {
+                Canvas(Modifier.fillMaxSize().then(holdOriginal).then(dragLight).semantics { contentDescription = "Photo" }) {
                     val (left, top, scale) = fit(size)
                     preview.update(recipe, light(image, m), strength, left, top, scale)
                     drawRect(ShaderBrush(preview.shader))
                 }
             } else {
-                Image((shown ?: image).asImageBitmap(), "Photo", Modifier.fillMaxSize().then(dragLight), contentScale = ContentScale.Fit)
+                Image((shown ?: image).asImageBitmap(), "Photo", Modifier.fillMaxSize().then(holdOriginal).then(dragLight), contentScale = ContentScale.Fit)
             }
-            if (recipe.puck && m != null) {
+            if (recipe.puck && m != null && !original) {
                 Canvas(Modifier.fillMaxSize()) {
                     val (left, top, scale) = fit(size)
                     val at = Offset(left + puck.x * image.width * scale, top + puck.y * image.height * scale)
@@ -154,7 +189,7 @@ fun ReviewScreen(photo: Uri, look: LookPreset, initialLight: Relight, onDone: ()
                 }
             }
         }
-        if (maps == null || (!gpu && shown == null) || saving) CircularProgressIndicator(Modifier.align(Alignment.Center))
+        if (maps == null || (!gpu && shown == null)) CircularProgressIndicator(Modifier.align(Alignment.Center))
         if (finishing) {
             Text("Finishing…", color = Color.White, modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(16.dp))
         }
@@ -166,6 +201,16 @@ fun ReviewScreen(photo: Uri, look: LookPreset, initialLight: Relight, onDone: ()
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            ReviewCard(notes, burst, frame, onPick = { i ->
+                if (i == frame || finishing) return@ReviewCard
+                frame = i
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        runCatching { context.contentResolver.openOutputStream(photo, "wt")!!.use { out -> burst[i].inputStream().use { it.copyTo(out) } } }.isSuccess
+                    }
+                    if (ok) frameWrites++ else Toast.makeText(context, "Couldn't switch frames", Toast.LENGTH_SHORT).show()
+                }
+            })
             if (recipe != Relight.OFF) {
                 Slider(value = strength, onValueChange = { strength = it }, modifier = Modifier.semantics { contentDescription = "Light strength" })
             }
@@ -183,21 +228,26 @@ fun ReviewScreen(photo: Uri, look: LookPreset, initialLight: Relight, onDone: ()
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = onDone, enabled = !saving, modifier = Modifier.weight(1f)) { Text("Keep original") }
+                OutlinedButton(onClick = onDone, modifier = Modifier.weight(1f)) { Text("Keep original") }
                 Button(
-                    enabled = !saving && maps != null && !finishing,
+                    enabled = maps != null && !finishing,
                     modifier = Modifier.weight(1f),
                     onClick = {
                         if (recipe == Relight.OFF && look == LookPreset.NATURAL) return@Button onDone()
                         val m = maps ?: return@Button
                         val b = base ?: return@Button
                         val relighter = Relighter(recipe, m, light(b, m), strength, lut, aspect(b))
-                        saving = true
-                        scope.launch {
-                            val copy = withContext(Dispatchers.Default) { saveEditedCopy(context, photo, suffix(recipe, look), relighter::apply) }
-                            Toast.makeText(context, if (copy != null) "Saved" else "Couldn't save the edited copy", Toast.LENGTH_SHORT).show()
-                            onDone()
+                        val made = EditRecipe(photo, look.name, recipe.name, strength, puck.x, puck.y)
+                        val app = context.applicationContext
+                        // Saving a full-size edit takes seconds; it outlives this screen so the camera is back at once.
+                        PendingPhotos.scope.launch {
+                            val copy = saveEditedCopy(app, photo, suffix(recipe, look), relighter::apply)
+                            if (copy != null) EditRecipe.save(app, copy, made)
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(app, if (copy != null) "Saved" else "Couldn't save the edited copy", Toast.LENGTH_SHORT).show()
+                            }
                         }
+                        onDone()
                     },
                 ) { Text("Save") }
             }
@@ -212,4 +262,5 @@ private fun suffix(recipe: Relight, look: LookPreset) =
         .filterNotNull().joinToString("_").lowercase()
 
 private const val PREVIEW_SIDE = 1440
+private const val HOLD_MS = 250L
 private const val GRID_SIDE = 1024

@@ -35,4 +35,6 @@ data class CoachState(
     val matchScore: Float?,
     /** Words to say now, if any; the same words are not repeated within a few seconds. */
     val speak: String? = null,
+    /** Every finding showing now, in all stages, for the review notes. */
+    val open: List<Finding> = emptyList(),
 )

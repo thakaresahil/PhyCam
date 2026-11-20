@@ -38,6 +38,6 @@ class CoachEngine(private val rules: List<Rule>) {
         }
         val speak = active?.cue?.takeIf { now - (spokenAt[it] ?: Long.MIN_VALUE / 2) >= REPEAT_AFTER }
         if (speak != null) spokenAt[speak] = now
-        return CoachState(active, active?.let { shown.getValue(it.stage) }.orEmpty(), stages, score, speak)
+        return CoachState(active, active?.let { shown.getValue(it.stage) }.orEmpty(), stages, score, speak, shown.values.flatten())
     }
 }

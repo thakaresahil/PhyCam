@@ -35,7 +35,12 @@ dependencies {
     implementation(project(":core:ui"))
     implementation(project(":feature:viewfinder"))
     implementation(project(":feature:review"))
+    implementation(project(":feature:gallery"))
+    implementation(project(":feature:onboarding"))
     implementation(project(":core:look"))
+    implementation(project(":core:coach"))
+    implementation(project(":core:gallery"))
+    implementation(project(":core:perception"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

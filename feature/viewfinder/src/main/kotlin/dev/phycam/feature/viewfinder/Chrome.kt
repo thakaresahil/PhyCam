@@ -1,6 +1,5 @@
 package dev.phycam.feature.viewfinder
 
-import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -22,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -111,6 +111,8 @@ internal fun TopBar(
     mode: CoachMode,
     voiceOn: Boolean,
     stages: Map<Stage, StageStatus>,
+    intro: Boolean,
+    onIntroShown: () -> Unit,
     onSettings: () -> Unit,
     onMode: () -> Unit,
     onVoice: () -> Unit,
@@ -135,17 +137,27 @@ internal fun TopBar(
             Spacer(Modifier.width(10.dp))
             RoundIcon(if (voiceOn) VolumeOn else VolumeOff, if (voiceOn) "Turn voice off" else "Turn voice on", onClick = onVoice)
         }
-        StageDots(stages, Modifier.align(Alignment.Center))
+        StageDots(stages, intro, onIntroShown, Modifier.align(Alignment.Center))
     }
 }
 
-/** One dot per coaching stage that is on: amber while it is being coached, green once done, grey waiting. */
+/**
+ * One dot per coaching stage that is on: amber while it is being coached, green once done, grey waiting.
+ * With [intro], the first time dots show they explain themselves once.
+ */
 @Composable
-internal fun StageDots(stages: Map<Stage, StageStatus>, modifier: Modifier = Modifier) {
+internal fun StageDots(stages: Map<Stage, StageStatus>, intro: Boolean, onIntroShown: () -> Unit, modifier: Modifier = Modifier) {
     var tip by remember { mutableStateOf<String?>(null) }
+    val showing = stages.values.any { it != StageStatus.OFF }
+    LaunchedEffect(intro && showing) {
+        if (intro && showing) {
+            tip = INTRO_TIP
+            onIntroShown()
+        }
+    }
     LaunchedEffect(tip) {
         if (tip != null) {
-            delay(2_000)
+            delay(if (tip == INTRO_TIP) 6_000 else 2_000)
             tip = null
         }
     }
@@ -169,11 +181,13 @@ internal fun StageDots(stages: Map<Stage, StageStatus>, modifier: Modifier = Mod
         }
         tip?.let {
             Popup(alignment = Alignment.TopCenter, offset = IntOffset(0, with(LocalDensity.current) { 34.dp.roundToPx() })) {
-                Text(it, color = Color.White, fontSize = 12.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.75f)).padding(horizontal = 10.dp, vertical = 4.dp))
+                Text(it, color = Color.White, fontSize = 12.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.75f)).clickable { tip = null }.padding(horizontal = 10.dp, vertical = 4.dp))
             }
         }
     }
 }
+
+private const val INTRO_TIP = "The coach goes step by step: place, light, frame, pose, face"
 
 /** The single coaching line on the photo: an optional match score and at most one short cue. */
 @Composable
@@ -358,12 +372,13 @@ internal fun ShutterRow(
     match: Float?,
     enabled: Boolean,
     onShutter: () -> Unit,
+    onGallery: () -> Unit,
     front: Boolean,
     onFlip: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(modifier.fillMaxWidth().padding(horizontal = 32.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        LastPhoto()
+        LastPhoto(onGallery)
         Box(Modifier.size(88.dp), contentAlignment = Alignment.Center) {
             if (match != null) {
                 Canvas(Modifier.size(88.dp)) {
@@ -381,9 +396,9 @@ internal fun ShutterRow(
     }
 }
 
-/** Thumbnail of the newest PhyCam photo; tapping opens it in the gallery app. */
+/** Thumbnail of the newest PhyCam photo; tapping opens PhyCam's gallery. */
 @Composable
-private fun LastPhoto() {
+private fun LastPhoto(onOpen: () -> Unit) {
     val context = LocalContext.current
     var latest by remember { mutableStateOf<Pair<Uri, ImageBitmap>?>(null) }
     LaunchedEffect(Unit) {
@@ -407,10 +422,8 @@ private fun LastPhoto() {
     val shot = latest
     Box(
         Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)).border(2.dp, Color.White, RoundedCornerShape(10.dp)).background(Card)
-            .clickable(enabled = shot != null) {
-                shot?.let { context.startActivity(Intent(Intent.ACTION_VIEW, it.first).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
-            }
-            .semantics { contentDescription = "Last photo" },
+            .clickable(enabled = shot != null, onClick = onOpen)
+            .semantics { contentDescription = "Photos" },
     ) {
         if (shot != null) Image(shot.second, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(46.dp))
     }
@@ -422,8 +435,13 @@ private fun LastPhoto() {
 internal fun SettingsSheet(
     mode: CoachMode,
     onMode: (CoachMode) -> Unit,
+    stagesOn: Set<Stage>,
+    onStage: (Stage, Boolean) -> Unit,
     voiceOn: Boolean,
     onVoice: (Boolean) -> Unit,
+    language: String?,
+    onLanguage: (String) -> Unit,
+    onReplayIntro: () -> Unit,
     grid: Boolean,
     onGrid: (Boolean) -> Unit,
     autoCapture: Boolean,
@@ -431,13 +449,15 @@ internal fun SettingsSheet(
     recording: Boolean?,
     onRecording: () -> Unit,
     onRecordPose: () -> Unit,
+    perf: Boolean?,
+    onPerf: (Boolean) -> Unit,
     deviceInfo: String?,
     captureMode: CaptureMode,
     onCaptureMode: (CaptureMode) -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF141414)) {
-        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Coaching", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             SettingRow("Coach") {
                 SingleChoiceSegmentedButtonRow {
@@ -449,6 +469,9 @@ internal fun SettingsSheet(
                         ) { Text(m.short, fontSize = 12.sp) }
                     }
                 }
+            }
+            for (stage in switchableStages) {
+                SettingRow("  ${stageLabel(stage)}") { Switch(stage in stagesOn, { onStage(stage, it) }, enabled = mode != CoachMode.OFF) }
             }
             SettingRow("Capture mode") {
                 SingleChoiceSegmentedButtonRow {
@@ -462,8 +485,21 @@ internal fun SettingsSheet(
                 }
             }
             SettingRow("Voice cues") { Switch(voiceOn, onVoice) }
+            if (language != null) {
+                SettingRow("Language") {
+                    SingleChoiceSegmentedButtonRow {
+                        listOf("en" to "English", "hi" to "हिन्दी").forEachIndexed { i, (code, label) ->
+                            SegmentedButton(selected = code == language, onClick = { onLanguage(code) }, shape = SegmentedButtonDefaults.itemShape(i, 2)) { Text(label, fontSize = 12.sp) }
+                        }
+                    }
+                }
+            }
             SettingRow("Grid") { Switch(grid, onGrid) }
             SettingRow("Auto-capture when matched") { Switch(autoCapture, onAutoCapture) }
+            SettingRow("Replay intro") {
+                Text("Show", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable(onClick = onReplayIntro).padding(8.dp))
+            }
+            if (perf != null) SettingRow("Performance readout (debug)") { Switch(perf, onPerf) }
             if (recording != null) {
                 SettingRow("Record session (debug)") { Switch(recording, { onRecording() }) }
                 SettingRow("Record pose, 5 s timer (debug)") {
@@ -479,6 +515,16 @@ internal fun SettingsSheet(
             if (deviceInfo != null) Text("Camera (debug)\n$deviceInfo", color = Color(0xFFAAAAAA), fontSize = 12.sp)
         }
     }
+}
+
+private fun stageLabel(stage: Stage) = when (stage) {
+    Stage.HOLD -> "Hold steady"
+    Stage.PLACEMENT -> "Camera placement"
+    Stage.LIGHT -> "Light"
+    Stage.FRAMING -> "Framing"
+    Stage.BODY -> "Pose"
+    Stage.FACE -> "Face"
+    Stage.EXPRESSION -> "Expression"
 }
 
 @Composable
