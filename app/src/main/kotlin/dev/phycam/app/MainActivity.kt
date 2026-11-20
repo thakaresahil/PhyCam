@@ -12,7 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import dagger.hilt.android.AndroidEntryPoint
 import dev.phycam.core.look.LookPreset
-import dev.phycam.core.look.StudioLight
+import dev.phycam.core.look.Relight
 import dev.phycam.core.ui.PhyCamTheme
 import dev.phycam.feature.review.ReviewScreen
 import dev.phycam.feature.viewfinder.ViewfinderScreen
@@ -24,7 +24,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             PhyCamTheme {
-                var review by remember { mutableStateOf<Triple<Uri, LookPreset, StudioLight>?>(null) }
+                var review by remember { mutableStateOf<Triple<Uri, LookPreset, Relight>?>(null) }
                 val shot = review
                 if (shot != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     ReviewScreen(photo = shot.first, look = shot.second, initialLight = shot.third, onDone = { review = null })

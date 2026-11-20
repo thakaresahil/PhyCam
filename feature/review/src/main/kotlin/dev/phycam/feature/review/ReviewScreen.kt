@@ -6,8 +6,10 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.annotation.RequiresApi
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,16 +20,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -35,41 +38,49 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.phycam.core.gallery.editPixels
 import dev.phycam.core.gallery.loadPhoto
 import dev.phycam.core.gallery.saveEditedCopy
 import dev.phycam.core.look.LookPreset
 import dev.phycam.core.look.Lut
-import dev.phycam.core.look.PersonMask
-import dev.phycam.core.look.StudioLight
-import dev.phycam.core.look.applyProtected
-import dev.phycam.core.perception.PersonSegmenter
+import dev.phycam.core.look.Relight
+import dev.phycam.core.look.RelightMaps
+import dev.phycam.core.look.Relighter
+import dev.phycam.core.perception.FaceMesh
+import dev.phycam.core.perception.MultiClassSegmenter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * After the shot: try studio lights on the photo with the chosen [look], then Done saves an edited copy
- * (light first, then the look) next to the untouched original.
+ * After the shot: try light recipes on the photo with the chosen [look], drag the light puck and set the
+ * strength; Save writes an edited copy (relight, then the look) next to the untouched original.
  */
 @RequiresApi(Build.VERSION_CODES.P)
 @Composable
-fun ReviewScreen(photo: Uri, look: LookPreset, initialLight: StudioLight, onDone: () -> Unit, modifier: Modifier = Modifier) {
+fun ReviewScreen(photo: Uri, look: LookPreset, initialLight: Relight, onDone: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lut = remember(look) { Lut.of(look) }
     var base by remember { mutableStateOf<Bitmap?>(null) }
-    var mask by remember { mutableStateOf<PersonMask?>(null) }
-    var light by remember { mutableStateOf(initialLight) }
-    var lightAt by remember { mutableStateOf(Offset(0.25f, 0.3f)) }
+    var maps by remember { mutableStateOf<RelightMaps?>(null) }
+    var recipe by remember { mutableStateOf(initialLight) }
+    var puck by remember { mutableStateOf(Offset.Zero) }
+    var strength by remember { mutableFloatStateOf(Relight.DEFAULT_STRENGTH) }
     var shown by remember { mutableStateOf<Bitmap?>(null) }
     var saving by remember { mutableStateOf(false) }
+    val gpu = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
     BackHandler(enabled = !saving, onBack = onDone)
 
@@ -77,71 +88,106 @@ fun ReviewScreen(photo: Uri, look: LookPreset, initialLight: StudioLight, onDone
         withContext(Dispatchers.Default) {
             val bitmap = loadPhoto(context, photo, maxSide = PREVIEW_SIDE)
             base = bitmap
-            mask = PersonSegmenter(context).use { it.mask(bitmap) }
+            val mattes = MultiClassSegmenter(context).use { it.mattes(bitmap) }
+            val face = FaceMesh(context, gpu = false).use { it.detect(bitmap, 0) }
+            val scale = GRID_SIDE.toFloat() / maxOf(bitmap.width, bitmap.height)
+            val grid = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt(), (bitmap.height * scale).toInt(), true)
+            val pixels = IntArray(grid.width * grid.height).also { grid.getPixels(it, 0, grid.width, 0, 0, grid.width, grid.height) }
+            val built = RelightMaps.build(pixels, grid.width, grid.height, mattes, face)
+            grid.recycle()
+            puck = initialLight.defaultPuck(built.face, aspect(bitmap)).let { Offset(it.first, it.second) }
+            maps = built
         }
     }
-    LaunchedEffect(base, mask, light, lightAt) {
-        val b = base ?: return@LaunchedEffect
-        val m = mask ?: return@LaunchedEffect
-        shown = withContext(Dispatchers.Default) {
-            b.copy(Bitmap.Config.ARGB_8888, true).apply { editPixels(edit(light, lightAt, lut, m)) }
+    val preview = remember(base, maps, lut) {
+        val b = base
+        val m = maps
+        if (gpu && b != null && m != null) RelightPreview(b, m, lut) else null
+    }
+    fun light(b: Bitmap, m: RelightMaps) = Relight.light(puck.x, puck.y, m.face, aspect(b))
+
+    if (!gpu) {
+        // Before Android 13 there is no runtime shader: render on the CPU after each change.
+        LaunchedEffect(base, maps, recipe, puck, strength, lut) {
+            val b = base ?: return@LaunchedEffect
+            val m = maps ?: return@LaunchedEffect
+            val relighter = Relighter(recipe, m, light(b, m), strength, lut, aspect(b))
+            shown = withContext(Dispatchers.Default) { b.copy(Bitmap.Config.ARGB_8888, true).apply { editPixels(relighter::apply) } }
         }
     }
 
     Box(modifier.fillMaxSize().background(Color.Black)) {
-        val image = shown ?: base
+        val image = base
         if (image != null) {
-            Image(
-                image.asImageBitmap(),
-                contentDescription = "Photo",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize().pointerInput(image, light) {
-                    if (light != StudioLight.SIDE) return@pointerInput
-                    // Where the photo sits inside the box (ContentScale.Fit), to turn a touch into photo coordinates.
-                    fun place(p: Offset) {
-                        val scale = minOf(size.width / image.width.toFloat(), size.height / image.height.toFloat())
-                        val left = (size.width - image.width * scale) / 2
-                        val top = (size.height - image.height * scale) / 2
-                        lightAt = Offset(
-                            ((p.x - left) / (image.width * scale)).coerceIn(0f, 1f),
-                            ((p.y - top) / (image.height * scale)).coerceIn(0f, 1f),
-                        )
-                    }
-                    detectDragGestures(onDragStart = ::place) { change, _ -> place(change.position) }
-                },
-            )
+            fun fit(size: Size): Triple<Float, Float, Float> {
+                val scale = minOf(size.width / image.width, size.height / image.height)
+                return Triple((size.width - image.width * scale) / 2, (size.height - image.height * scale) / 2, scale)
+            }
+            val dragLight = Modifier.pointerInput(image, recipe) {
+                if (!recipe.puck) return@pointerInput
+                fun place(p: Offset) {
+                    val (left, top, scale) = fit(Size(size.width.toFloat(), size.height.toFloat()))
+                    puck = Offset(((p.x - left) / (image.width * scale)).coerceIn(0f, 1f), ((p.y - top) / (image.height * scale)).coerceIn(0f, 1f))
+                }
+                detectDragGestures(onDragStart = ::place) { change, _ -> place(change.position) }
+            }
+            val m = maps
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && preview != null && m != null) {
+                Canvas(Modifier.fillMaxSize().then(dragLight).semantics { contentDescription = "Photo" }) {
+                    val (left, top, scale) = fit(size)
+                    preview.update(recipe, light(image, m), strength, left, top, scale)
+                    drawRect(ShaderBrush(preview.shader))
+                }
+            } else {
+                Image((shown ?: image).asImageBitmap(), "Photo", Modifier.fillMaxSize().then(dragLight), contentScale = ContentScale.Fit)
+            }
+            if (recipe.puck && m != null) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val (left, top, scale) = fit(size)
+                    val at = Offset(left + puck.x * image.width * scale, top + puck.y * image.height * scale)
+                    drawCircle(Color.White.copy(alpha = 0.9f), radius = 14.dp.toPx(), center = at, style = Stroke(3.dp.toPx()))
+                    drawCircle(Color(0xFFFFD27F), radius = 6.dp.toPx(), center = at)
+                }
+            }
         }
-        if (shown == null || saving) CircularProgressIndicator(Modifier.align(Alignment.Center))
-        if (light == StudioLight.SIDE) {
-            Text(
-                "Drag on the photo to move the light",
-                color = Color.White,
-                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(16.dp),
-            )
+        if (maps == null || (!gpu && shown == null) || saving) CircularProgressIndicator(Modifier.align(Alignment.Center))
+        if (recipe.puck) {
+            Text("Drag to move the light", color = Color.White, modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(16.dp))
         }
 
         Column(
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (recipe != Relight.OFF) {
+                Slider(value = strength, onValueChange = { strength = it }, modifier = Modifier.semantics { contentDescription = "Light strength" })
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                for (option in StudioLight.entries) {
-                    FilterChip(selected = option == light, onClick = { light = option }, label = { Text(option.label) })
+                for (option in Relight.entries) {
+                    FilterChip(
+                        selected = option == recipe,
+                        onClick = {
+                            recipe = option
+                            val b = base
+                            if (b != null) puck = option.defaultPuck(maps?.face, aspect(b)).let { Offset(it.first, it.second) }
+                        },
+                        label = { Text(option.label) },
+                    )
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(onClick = onDone, enabled = !saving, modifier = Modifier.weight(1f)) { Text("Keep original") }
                 Button(
-                    enabled = !saving && mask != null,
+                    enabled = !saving && maps != null,
                     modifier = Modifier.weight(1f),
                     onClick = {
-                        if (light == StudioLight.OFF && look == LookPreset.NATURAL) return@Button onDone()
-                        val m = mask ?: return@Button
+                        if (recipe == Relight.OFF && look == LookPreset.NATURAL) return@Button onDone()
+                        val m = maps ?: return@Button
+                        val b = base ?: return@Button
+                        val relighter = Relighter(recipe, m, light(b, m), strength, lut, aspect(b))
                         saving = true
                         scope.launch {
-                            val copy = withContext(Dispatchers.Default) {
-                                saveEditedCopy(context, photo, suffix(light, look), edit(light, lightAt, lut, m))
-                            }
+                            val copy = withContext(Dispatchers.Default) { saveEditedCopy(context, photo, suffix(recipe, look), relighter::apply) }
                             Toast.makeText(context, if (copy != null) "Saved" else "Couldn't save the edited copy", Toast.LENGTH_SHORT).show()
                             onDone()
                         }
@@ -152,14 +198,11 @@ fun ReviewScreen(photo: Uri, look: LookPreset, initialLight: StudioLight, onDone
     }
 }
 
-/** Light first, then the look, keeping skin inside the person natural. */
-private fun edit(light: StudioLight, lightAt: Offset, lut: Lut, mask: PersonMask) = { argb: Int, u: Float, v: Float ->
-    val person = mask.at(u, v)
-    lut.applyProtected(light.apply(argb, person, u, v, lightAt.x, lightAt.y), person)
-}
+private fun aspect(b: Bitmap) = b.width.toFloat() / b.height
 
-private fun suffix(light: StudioLight, look: LookPreset) =
-    listOf(light.takeIf { it != StudioLight.OFF }?.name, look.takeIf { it != LookPreset.NATURAL }?.name)
+private fun suffix(recipe: Relight, look: LookPreset) =
+    listOf(recipe.takeIf { it != Relight.OFF }?.name, look.takeIf { it != LookPreset.NATURAL }?.name)
         .filterNotNull().joinToString("_").lowercase()
 
 private const val PREVIEW_SIDE = 1440
+private const val GRID_SIDE = 1024

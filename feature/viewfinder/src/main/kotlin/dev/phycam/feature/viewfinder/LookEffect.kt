@@ -8,14 +8,12 @@ import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
 import androidx.annotation.RequiresApi
+import dev.phycam.core.look.LUT_AGSL
 import dev.phycam.core.look.Lut
 import dev.phycam.core.look.PersonMask
 import dev.phycam.core.look.SKIN_KEEP
 
-/**
- * Reads the 3D LUT strip (blue squares, red across, green down), blending the two nearest blue squares,
- * then keeps skin inside the person mask close to its original colour (same formula as skinLikelihood).
- */
+/** Applies the look LUT, then keeps skin inside the person mask close to its original colour. */
 private const val LUT_SHADER = """
 uniform shader content;
 uniform shader lut;
@@ -26,26 +24,16 @@ uniform float4 frame;
 uniform float mirrored;
 uniform float skinKeep;
 
-float skin(float3 c) {
-    float cb = -0.168736 * c.r - 0.331264 * c.g + 0.5 * c.b + 0.5;
-    float cr = 0.5 * c.r - 0.418688 * c.g - 0.081312 * c.b + 0.5;
-    return smoothstep(0.50, 0.54, cr) * (1.0 - smoothstep(0.66, 0.70, cr)) *
-        smoothstep(0.28, 0.32, cb) * (1.0 - smoothstep(0.50, 0.54, cb));
-}
+$LUT_AGSL
 
 half4 main(float2 p) {
     half4 c = content.eval(p);
-    float3 v = clamp(float3(c.rgb), 0.0, 1.0) * (size - 1.0);
-    float b0 = floor(v.b);
-    float b1 = min(b0 + 1.0, size - 1.0);
-    half3 lo = lut.eval(float2(b0 * size + v.r + 0.5, v.g + 0.5)).rgb;
-    half3 hi = lut.eval(float2(b1 * size + v.r + 0.5, v.g + 0.5)).rgb;
-    half3 graded = mix(lo, hi, half(v.b - b0));
+    half3 graded = applyLut(c.rgb);
 
     float2 uv = (p - frame.xy) / frame.zw;
     if (mirrored > 0.5) uv.x = 1.0 - uv.x;
     float person = (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) ? float(mask.eval(uv * maskSize).a) : 0.0;
-    float keep = person * skin(float3(c.rgb)) * skinKeep;
+    float keep = person * skinColour(float3(c.rgb)) * skinKeep;
     return half4(mix(graded, c.rgb, half(keep)), c.a);
 }
 """

@@ -14,10 +14,13 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
 
-/** The 478-point face mesh with expression scores and head angles. Call from one thread; close when done. */
-class FaceMesh(context: Context) : AutoCloseable {
+/**
+ * The 478-point face mesh with expression scores and head angles. Call from one thread; close when done.
+ * Pass [gpu] false for a single still: the GPU delegate takes seconds to start.
+ */
+class FaceMesh(context: Context, gpu: Boolean = true) : AutoCloseable {
     private val landmarker: FaceLandmarker = try {
-        create(context, Delegate.GPU)
+        create(context, if (gpu) Delegate.GPU else Delegate.CPU)
     } catch (e: RuntimeException) {
         Log.w(TAG, "GPU delegate unavailable, using CPU", e)
         create(context, Delegate.CPU)

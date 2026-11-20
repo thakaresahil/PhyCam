@@ -1,7 +1,10 @@
 package dev.phycam.core.look
 
+/** Soft maps from the multi-class selfie model, each 0 to 1 over the photo; [person] = 1 − background. */
+class Mattes(val person: PersonMask, val hair: PersonMask, val faceSkin: PersonMask, val bodySkin: PersonMask, val clothes: PersonMask)
+
 /** Where the person is, as a [width] × [height] grid over the frame, 0 (not a person) to 1. */
-class PersonMask(val width: Int, val height: Int, private val values: FloatArray) {
+class PersonMask(val width: Int, val height: Int, internal val values: FloatArray) {
     init {
         require(values.size == width * height) { "Mask needs ${width * height} values, got ${values.size}" }
     }
@@ -70,16 +73,19 @@ fun skinLikelihood(argb: Int): Float {
 /** How much of the original colour is kept on fully protected skin. */
 const val SKIN_KEEP = 0.7f
 
-/** Applies the look, keeping skin inside the person area close to its original colour. */
-fun Lut.applyProtected(argb: Int, person: Float): Int {
+/**
+ * Applies the look, keeping skin inside the person area close to its original colour. [skin] defaults to
+ * a colour guess; pass a skin matte when there is one.
+ */
+fun Lut.applyProtected(argb: Int, person: Float, skin: Float = skinLikelihood(argb)): Int {
     val graded = apply(argb)
-    val keep = person * skinLikelihood(argb) * SKIN_KEEP
+    val keep = person * skin * SKIN_KEEP
     if (keep <= 0f) return graded
     fun mix(shift: Int) = ((graded shr shift and 0xFF) * (1 - keep) + (argb shr shift and 0xFF) * keep + 0.5f).toInt()
     return (argb and 0xFF000000.toInt()) or (mix(16) shl 16) or (mix(8) shl 8) or mix(0)
 }
 
-private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+internal fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
     val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
     return t * t * (3 - 2 * t)
 }

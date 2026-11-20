@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import androidx.annotation.RequiresApi
+import java.util.stream.IntStream
 
 /** Decodes a photo upright (ImageDecoder applies EXIF rotation), at most [maxSide] pixels on its long side. */
 @RequiresApi(Build.VERSION_CODES.P)
@@ -22,17 +23,24 @@ fun loadPhoto(context: Context, uri: Uri, maxSide: Int = Int.MAX_VALUE): Bitmap 
     }
 
 /**
- * Applies [edit] to every pixel in place. It gets the ARGB pixel and its normalised position (0 to 1).
+ * Applies [edit] to every pixel in place, bands of rows in parallel on all cores. It gets the ARGB pixel
+ * and its normalised position (0 to 1), and must be safe to call from several threads.
  */
 fun Bitmap.editPixels(edit: (argb: Int, u: Float, v: Float) -> Int) {
-    val row = IntArray(width)
-    for (y in 0 until height) {
-        getPixels(row, 0, width, 0, y, width, 1)
-        val v = (y + 0.5f) / height
-        for (x in row.indices) row[x] = edit(row[x], (x + 0.5f) / width, v)
-        setPixels(row, 0, width, 0, y, width, 1)
+    val bands = (height + BAND - 1) / BAND
+    IntStream.range(0, bands).parallel().forEach { band ->
+        val top = band * BAND
+        val rows = minOf(BAND, height - top)
+        val pixels = IntArray(width * rows)
+        getPixels(pixels, 0, width, 0, top, width, rows)
+        for (i in pixels.indices) {
+            pixels[i] = edit(pixels[i], (i % width + 0.5f) / width, (top + i / width + 0.5f) / height)
+        }
+        setPixels(pixels, 0, width, 0, top, width, rows)
     }
 }
+
+private const val BAND = 64
 
 /**
  * Saves an edited copy of the photo at [original] to Pictures/PhyCam, leaving the original untouched.

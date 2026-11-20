@@ -68,7 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.phycam.core.look.LookPreset
 import dev.phycam.core.look.Lut
-import dev.phycam.core.look.StudioLight
+import dev.phycam.core.look.Relight
 import dev.phycam.core.model.BodyPart
 import dev.phycam.core.model.Stage
 import dev.phycam.core.model.StageStatus
@@ -243,8 +243,8 @@ internal fun Tray(
     onPrompt: () -> Unit,
     look: LookPreset,
     onLook: (LookPreset) -> Unit,
-    light: StudioLight,
-    onLight: (StudioLight) -> Unit,
+    light: Relight,
+    onLight: (Relight) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -272,7 +272,7 @@ internal fun Tray(
                 TrayTab.LOOK -> LookPreset.entries.forEach { l ->
                     TrayCard(l.label, l == look, { onLook(l) }) { LookSwatch(l) }
                 }
-                TrayTab.LIGHT -> StudioLight.entries.forEach { s ->
+                TrayTab.LIGHT -> Relight.entries.forEach { s ->
                     TrayCard(s.label, s == light, { onLight(s) }) { LightSwatch(s) }
                 }
             }
@@ -335,18 +335,19 @@ private fun LookSwatch(look: LookPreset) {
 }
 
 @Composable
-private fun LightSwatch(light: StudioLight) {
+private fun LightSwatch(light: Relight) {
     Canvas(Modifier.size(32.dp)) {
         val bg = when (light) {
-            StudioLight.OFF, StudioLight.SIDE -> Color(0xFF6E6257)
-            StudioLight.STUDIO -> Color(0xFF4A423B)
+            Relight.OFF, Relight.CONTOUR -> Color(0xFF6E6257)
+            Relight.STUDIO -> Color(0xFF4A423B)
+            Relight.HIGH_KEY_MONO -> Color.White
             else -> Color.Black
         }
         drawCircle(bg)
-        val body = if (light == StudioLight.STAGE_MONO) Color(0xFFDDDDDD) else Color(0xFFE2B58F)
+        val body = if (light.mono != null) Color(0xFF9A9A9A) else Color(0xFFE2B58F)
         drawCircle(body, radius = size.minDimension * 0.22f, center = Offset(center.x, center.y - size.height * 0.1f))
-        if (light == StudioLight.SIDE) drawCircle(Color.White.copy(alpha = 0.8f), radius = 3.dp.toPx(), center = Offset(size.width * 0.2f, size.height * 0.25f))
-        if (light == StudioLight.OFF) drawLine(Color.White.copy(alpha = 0.7f), Offset(4f, size.height - 4f), Offset(size.width - 4f, 4f), strokeWidth = 2.dp.toPx())
+        if (light.puck) drawCircle(Color.White.copy(alpha = 0.8f), radius = 3.dp.toPx(), center = Offset(size.width * 0.2f, size.height * 0.25f))
+        if (light == Relight.OFF) drawLine(Color.White.copy(alpha = 0.7f), Offset(4f, size.height - 4f), Offset(size.width - 4f, 4f), strokeWidth = 2.dp.toPx())
     }
 }
 

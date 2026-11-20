@@ -101,7 +101,7 @@ import dev.phycam.core.coach.suggestLook
 import dev.phycam.core.look.LookPreset
 import dev.phycam.core.look.Lut
 import dev.phycam.core.look.PersonMask
-import dev.phycam.core.look.StudioLight
+import dev.phycam.core.look.Relight
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.unit.sp
@@ -163,7 +163,7 @@ private val requiredPermissions = buildList {
 
 /** Camera screen: live preview with the level guide and the pose skeleton on top. */
 @Composable
-fun ViewfinderScreen(onCaptured: (Uri, LookPreset, StudioLight) -> Unit, modifier: Modifier = Modifier) {
+fun ViewfinderScreen(onCaptured: (Uri, LookPreset, Relight) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     fun allGranted() = requiredPermissions.all {
         ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
@@ -189,7 +189,7 @@ fun ViewfinderScreen(onCaptured: (Uri, LookPreset, StudioLight) -> Unit, modifie
 }
 
 @Composable
-private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit, modifier: Modifier) {
+private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, Relight) -> Unit, modifier: Modifier) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val sensors by remember { context.orientationFlow() }
@@ -251,7 +251,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, StudioLight) -> Unit
     var coach by remember { mutableStateOf<CoachState?>(null) }
     var front by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(TrayTab.POSE) }
-    var light by remember { mutableStateOf(StudioLight.OFF) }
+    var light by remember { mutableStateOf(Relight.OFF) }
     var grid by remember { mutableStateOf(prefs.getBoolean(KEY_GRID, false)) }
     var autoCapture by remember { mutableStateOf(prefs.getBoolean(KEY_AUTO, false)) }
     var showSettings by remember { mutableStateOf(false) }
