@@ -297,7 +297,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, Relight) -> Unit, mo
             scope.launch {
                 try {
                     bursting.set(true)
-                    val (uri, ms) = fusionShot(context, cap, cam, exposure, scene) { p -> fusionProgress = p }
+                    val (uri, ms) = fusionShot(context, cap, scene) { p -> fusionProgress = p }
                     fusionNote = "fusion $ms ms"
                     if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         onCaptured(uri, chosenLook, chosenLight)

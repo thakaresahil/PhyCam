@@ -3,9 +3,7 @@ package dev.phycam.feature.viewfinder
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
-import androidx.camera.core.Camera
 import androidx.camera.core.ImageCapture
-import dev.phycam.core.camera.ExposureStats
 import dev.phycam.core.camera.fusionBurst
 import dev.phycam.core.camera.saveBitmap
 import dev.phycam.core.coach.SceneGrid
@@ -26,14 +24,10 @@ import kotlinx.coroutines.withContext
 internal suspend fun fusionShot(
     context: Context,
     capture: ImageCapture,
-    camera: Camera,
-    stats: ExposureStats,
     scene: SceneGrid?,
     onProgress: (Float) -> Unit,
 ): Pair<Uri?, Long> {
-    val burst = capture.fusionBurst(context, camera, stats, FRAMES) { n -> onProgress(n * CAPTURE_SHARE / FRAMES) }
-    var frames = burst.frames
-    val rotation = burst.rotationDegrees
+    var (frames, rotation) = capture.fusionBurst(FRAMES) { n -> onProgress(n * CAPTURE_SHARE / FRAMES) }
     return withContext(Dispatchers.Default) {
         val start = System.nanoTime()
         var pyramids = frames.map { Fusion.Pyramid(it) }
@@ -45,7 +39,7 @@ internal suspend fun fusionShot(
         onProgress(0.6f)
         val planes = Fusion.merge(frames, base, alignments)
         frames = emptyList() // let the frames go before finishing needs the memory
-        Fusion.toneMap(planes, burst.underexposedEv)
+        Fusion.toneMap(planes)
         onProgress(0.8f)
         val skin = skinJob.await()
         Finishing.apply(planes, skin, scene?.let(::skyMask), rotation)

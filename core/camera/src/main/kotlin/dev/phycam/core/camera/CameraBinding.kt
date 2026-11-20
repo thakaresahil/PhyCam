@@ -1,6 +1,8 @@
 package dev.phycam.core.camera
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
@@ -85,6 +87,12 @@ fun bindCamera(
         fun bind(selector: CameraSelector) {
             val captureBuilder = ImageCapture.Builder()
                 .setCaptureMode(if (shot == Shot.FUSION) ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG else ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+            if (shot == Shot.FUSION) {
+                // Fusion merges YUV planes, so skip the camera's JPEG encode and our decode.
+                // shortcut: setBufferFormat is CameraX-internal API; frames fall back to JPEG if a release drops it.
+                @SuppressLint("RestrictedApi")
+                captureBuilder.setBufferFormat(ImageFormat.YUV_420_888)
+            }
             if (shot != Shot.FUSION && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
                 ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR in ImageCapture.getImageCaptureCapabilities(provider.getCameraInfo(selector)).supportedOutputFormats
             ) {

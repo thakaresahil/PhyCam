@@ -3,7 +3,6 @@ package dev.phycam.core.look
 import java.util.stream.IntStream
 import kotlin.math.abs
 import kotlin.math.exp
-import kotlin.math.pow
 
 /** One burst frame as 8-bit planes: luma [y] at full size, chroma [u] and [v] at half size each way. */
 class YuvFrame(val width: Int, val height: Int, val y: ByteArray, val u: ByteArray, val v: ByteArray) {
@@ -225,12 +224,11 @@ object Fusion {
     }
 
     /**
-     * Brings back the burst's [ev] of underexposure (normally 0.7) with a curve that rolls off highlights and lifts shadows, then adds
-     * local contrast (luma unsharp mask, radius about 20 px, amount 0.3). Chroma follows the luma gain.
+     * A curve that rolls off highlights and lifts shadows, then local contrast (luma unsharp mask, radius
+     * about 20 px, amount 0.3). Chroma follows the luma change. The frames are not underexposed first:
+     * on the vivo the −0.7 EV request never reached the burst frames, so there is nothing to bring back.
      */
-    fun toneMap(p: Planes, ev: Float = EV) {
-        // JPEG luma is gamma-encoded (about 2.2), so +0.7 EV of light is 2^(0.7 / 2.2) in code values.
-        val gain = 2f.pow(ev / GAMMA)
+    fun toneMap(p: Planes) {
         val w = p.width
         val h = p.height
         // The 20 px blur runs at quarter size (radius 5), plenty for a wide unsharp mask.
@@ -240,7 +238,7 @@ object Fusion {
         for (y in 0 until h4) for (x in 0 until w4) {
             var s = 0f
             for (k in 0 until 16) s += p.y[minOf(y * 4 + k / 4, h - 1) * w + minOf(x * 4 + k % 4, w - 1)]
-            small[y * w4 + x] = curve(s / 16 * gain)
+            small[y * w4 + x] = curve(s / 16)
         }
         val blur = boxMean(boxMean(small, w4, h4, LOCAL_RADIUS / 4), w4, h4, LOCAL_RADIUS / 4)
         val ratio = FloatArray(p.chromaWidth * p.chromaHeight)
@@ -248,11 +246,11 @@ object Fusion {
             for (x in 0 until w) {
                 val i = y * w + x
                 val before = p.y[i]
-                val toned = curve(before * gain)
+                val toned = curve(before)
                 val local = sampleGrid(blur, w4, h4, (x + 0.5f) / w, (y + 0.5f) / h)
                 val out = (toned + LOCAL_AMOUNT * (toned - local)).coerceIn(0f, 1f)
                 p.y[i] = out
-                if (x % 2 == 0 && y % 2 == 0) ratio[(y / 2) * p.chromaWidth + x / 2] = if (before > 1e-3f) (out / before).coerceIn(0.5f, gain) else 1f
+                if (x % 2 == 0 && y % 2 == 0) ratio[(y / 2) * p.chromaWidth + x / 2] = if (before > 1e-3f) (out / before).coerceIn(0.5f, 2f) else 1f
             }
         }
         for (i in ratio.indices) {
@@ -335,8 +333,6 @@ object Fusion {
 
     const val TILE = 64
     private const val TILE_SHIFT = 6
-    const val EV = 0.7f
-    private const val GAMMA = 2.2f
     private const val FULL_STEP = 4
     private const val SIGMA_SCALE = 1.5f
     private const val MIN_SIGMA = 0.004f
