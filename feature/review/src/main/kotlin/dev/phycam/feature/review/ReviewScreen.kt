@@ -29,6 +29,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +50,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.phycam.core.gallery.PendingPhotos
 import dev.phycam.core.gallery.editPixels
 import dev.phycam.core.gallery.loadPhoto
 import dev.phycam.core.gallery.saveEditedCopy
@@ -81,10 +83,12 @@ fun ReviewScreen(photo: Uri, look: LookPreset, initialLight: Relight, onDone: ()
     var shown by remember { mutableStateOf<Bitmap?>(null) }
     var saving by remember { mutableStateOf(false) }
     val gpu = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    // A Fusion photo starts as its sharpest frame; reload when the merged version replaces it.
+    val finishing = photo in PendingPhotos.uris.collectAsState().value
 
     BackHandler(enabled = !saving, onBack = onDone)
 
-    LaunchedEffect(photo) {
+    LaunchedEffect(photo, finishing) {
         withContext(Dispatchers.Default) {
             val bitmap = loadPhoto(context, photo, maxSide = PREVIEW_SIDE)
             base = bitmap
@@ -151,6 +155,9 @@ fun ReviewScreen(photo: Uri, look: LookPreset, initialLight: Relight, onDone: ()
             }
         }
         if (maps == null || (!gpu && shown == null) || saving) CircularProgressIndicator(Modifier.align(Alignment.Center))
+        if (finishing) {
+            Text("Finishing…", color = Color.White, modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(16.dp))
+        }
         if (recipe.puck) {
             Text("Drag to move the light", color = Color.White, modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(16.dp))
         }
@@ -178,7 +185,7 @@ fun ReviewScreen(photo: Uri, look: LookPreset, initialLight: Relight, onDone: ()
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(onClick = onDone, enabled = !saving, modifier = Modifier.weight(1f)) { Text("Keep original") }
                 Button(
-                    enabled = !saving && maps != null,
+                    enabled = !saving && maps != null && !finishing,
                     modifier = Modifier.weight(1f),
                     onClick = {
                         if (recipe == Relight.OFF && look == LookPreset.NATURAL) return@Button onDone()

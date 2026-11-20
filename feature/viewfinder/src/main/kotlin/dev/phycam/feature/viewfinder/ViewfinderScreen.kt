@@ -81,6 +81,7 @@ import dev.phycam.core.coach.FramingRules
 import dev.phycam.core.coach.HoldRule
 import dev.phycam.core.coach.LightRules
 import dev.phycam.core.coach.SceneGrid
+import dev.phycam.core.gallery.PendingPhotos
 import dev.phycam.core.coach.Edge
 import dev.phycam.core.coach.aboveHead
 import dev.phycam.core.coach.bodySpeed
@@ -272,7 +273,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, Relight) -> Unit, mo
     var dark by remember { mutableStateOf(false) }
     val shot = chooseShot(captureMode, profile, front, dark)
     var fusionProgress by remember { mutableStateOf<Float?>(null) }
-    var fusionNote by remember { mutableStateOf("") }
+    val pendingPhotos by PendingPhotos.uris.collectAsStateWithLifecycle()
 
     fun changeMode(next: CoachMode) {
         mode = next
@@ -297,8 +298,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, Relight) -> Unit, mo
             scope.launch {
                 try {
                     bursting.set(true)
-                    val (uri, ms) = fusionShot(context, cap, scene) { p -> fusionProgress = p }
-                    fusionNote = "fusion $ms ms"
+                    val uri = fusionShot(context, cap, scene) { p -> fusionProgress = p }
                     if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         onCaptured(uri, chosenLook, chosenLight)
                     } else {
@@ -669,7 +669,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, Relight) -> Unit, mo
                         faceLight?.let { l -> ", light ${l.pattern().name.lowercase()}" }.orEmpty() +
                         heading?.let { h -> ", heading ${h.toInt()}°" }.orEmpty() +
                         lens?.let { l -> ", f ${l.focalMm} mm ${l.sensorWidthMm}×${l.sensorHeightMm} mm ${l.eq35.toInt()} mm-eq" }.orEmpty() +
-                        "\n$sceneInfo $fusionNote",
+                        "\n$sceneInfo",
                     color = Color.White,
                     fontSize = 10.sp,
                     modifier = Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 60.dp),
@@ -691,7 +691,8 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, Relight) -> Unit, mo
         )
         ShutterRow(
             match = fusionProgress ?: coach?.matchScore,
-            enabled = capture != null && promptRun == null && fusionProgress == null,
+            // One Fusion merge at a time: each holds about 250 MB until it is done.
+            enabled = capture != null && promptRun == null && fusionProgress == null && pendingPhotos.isEmpty(),
             onShutter = ::takePhoto,
             front = front,
             onFlip = {

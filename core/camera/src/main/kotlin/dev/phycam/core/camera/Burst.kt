@@ -147,16 +147,25 @@ private fun exifOrientation(degrees: Int) = when (degrees) {
     else -> ExifInterface.ORIENTATION_NORMAL
 }
 
-/** Encodes [bitmap] as a JPEG tagged to turn [rotationDegrees] upright, and saves it to Pictures/PhyCam. */
-fun saveBitmap(context: Context, bitmap: Bitmap, rotationDegrees: Int): Uri? {
-    val file = File(context.cacheDir, "fusion.jpg")
+/**
+ * Encodes [bitmap] as a JPEG tagged to turn [rotationDegrees] upright, and saves it to Pictures/PhyCam,
+ * or over the photo at [replace] when given.
+ */
+fun saveBitmap(context: Context, bitmap: Bitmap, rotationDegrees: Int, replace: Uri? = null): Uri? {
+    val file = File(context.cacheDir, "fusion_${System.nanoTime()}.jpg")
     try {
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }
         ExifInterface(file.path).apply {
             setAttribute(ExifInterface.TAG_ORIENTATION, exifOrientation(rotationDegrees).toString())
             saveAttributes()
         }
-        return saveJpeg(context, file)
+        if (replace == null) return saveJpeg(context, file)
+        return try {
+            context.contentResolver.openOutputStream(replace, "wt")!!.use { out -> file.inputStream().use { it.copyTo(out) } }
+            replace
+        } catch (e: Exception) {
+            null // the first version stays in the gallery
+        }
     } finally {
         file.delete()
     }
