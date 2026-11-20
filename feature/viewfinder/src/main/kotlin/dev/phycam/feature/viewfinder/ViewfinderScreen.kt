@@ -48,6 +48,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.phycam.core.camera.CaptureMode
+import dev.phycam.core.camera.DarkScene
+import dev.phycam.core.camera.DeviceProfile
+import dev.phycam.core.camera.ExposureStats
+import dev.phycam.core.camera.Shot
+import dev.phycam.core.camera.chooseShot
 import dev.phycam.core.camera.bindCamera
 import dev.phycam.core.camera.unbindCamera
 import dev.phycam.core.camera.saveToGallery
@@ -134,6 +140,7 @@ private const val KEY_MODE = "coach_mode"
 private const val KEY_GRID = "grid"
 private const val KEY_AUTO = "auto_capture"
 private const val KEY_LOCATION_ASKED = "location_asked"
+private const val KEY_CAPTURE = "capture_mode"
 /** Eye spacing, as a share of frame width, from which the face is big enough for the face mesh. */
 private const val FACE_MIN_EYES = 0.04f
 /** Gyroscope speed (rad/s) under which the phone counts as held steady. */
@@ -255,6 +262,17 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, Relight) -> Unit, mo
     var grid by remember { mutableStateOf(prefs.getBoolean(KEY_GRID, false)) }
     var autoCapture by remember { mutableStateOf(prefs.getBoolean(KEY_AUTO, false)) }
     var showSettings by remember { mutableStateOf(false) }
+    var profile by remember { mutableStateOf<DeviceProfile?>(null) }
+    LaunchedEffect(Unit) { profile = DeviceProfile.load(context) }
+    var captureMode by remember {
+        mutableStateOf(CaptureMode.entries.firstOrNull { it.name == prefs.getString(KEY_CAPTURE, null) } ?: CaptureMode.AUTO)
+    }
+    val exposure = remember { ExposureStats() }
+    val darkScene = remember { DarkScene() }
+    var dark by remember { mutableStateOf(false) }
+    val shot = chooseShot(captureMode, profile, front, dark)
+    var fusionProgress by remember { mutableStateOf<Float?>(null) }
+    var fusionNote by remember { mutableStateOf("") }
 
     fun changeMode(next: CoachMode) {
         mode = next
@@ -270,7 +288,33 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, Relight) -> Unit, mo
     fun takePhoto() {
         val chosenLook = look
         val chosenLight = light
-        capture?.saveToGallery(context) { uri ->
+        val cam = camera
+        val cap = capture
+        if (shot == Shot.FUSION && cam != null && cap != null) {
+            if (fusionProgress != null || promptRun != null) return
+            fusionProgress = 0f
+            val scene = sceneGrid
+            scope.launch {
+                try {
+                    bursting.set(true)
+                    val (uri, ms) = fusionShot(context, cap, cam, exposure, scene) { p -> fusionProgress = p }
+                    fusionNote = "fusion $ms ms"
+                    if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        onCaptured(uri, chosenLook, chosenLight)
+                    } else {
+                        Toast.makeText(context, if (uri != null) "Saved" else "Couldn't save the photo", Toast.LENGTH_SHORT).show()
+                    }
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    Toast.makeText(context, "Couldn't take the photo", Toast.LENGTH_SHORT).show()
+                } finally {
+                    bursting.set(false)
+                    fusionProgress = null
+                }
+            }
+            return
+        }
+        cap?.saveToGallery(context) { uri ->
             if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 onCaptured(uri, chosenLook, chosenLight)
             } else {
@@ -346,7 +390,10 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, Relight) -> Unit, mo
         }
     }
 
-    DisposableEffect(lifecycleOwner, front) {
+    // Bind only once the device profile is known, so the first shot type is the right one.
+    // shortcut: a change of shot (capture mode, or Auto's night switch on phones with extensions) rebinds and
+    // restarts the models; split binding from model loading if that pause shows up in use.
+    if (profile != null) DisposableEffect(lifecycleOwner, front, shot) {
         val executor = Executors.newSingleThreadExecutor()
         val sceneExecutor = Executors.newSingleThreadExecutor()
         // Load both models at once on their own threads; GPU compilation takes seconds on first start.
@@ -385,7 +432,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, Relight) -> Unit, mo
             null
         }
         bindCamera(
-            context, front, lifecycleOwner, previewView, executor,
+            context, front, shot, lifecycleOwner, previewView, executor,
             analyzer = { image ->
                 image.use {
                     if (closed.get() || bursting.get()) return@use
@@ -395,6 +442,9 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, Relight) -> Unit, mo
                     if (start - lastPoseNanos < pace.poseNanos) return@use
                     lastPoseNanos = start
                     val upright = it.toUprightBitmap()
+                    if (captureMode == CaptureMode.AUTO && profile?.hasExtension(front, "NIGHT") == true) {
+                        dark = darkScene.update(meanLuma(upright), exposure.exposureNanos)
+                    }
                     val result = detect(upright, it.imageInfo.timestamp)
                     inferenceMs = (System.nanoTime() - start) / 1_000_000
                     if (result.pose != null) lastBodyNanos = start
@@ -475,7 +525,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, Relight) -> Unit, mo
                         val fast = !front && sensors.shake < STEADY && speed != null && (speed > FAST_BODY || (fixedFps && speed > FAST_BODY / 2))
                         if (fast != fixedFps) {
                             fixedFps = fast
-                            cam.holdThirtyFps(fast)
+                            cam.holdThirtyFps(fast, exposure.takeIf { profile?.manualSensor == true })
                         }
                     }
                     lastPose = pose?.let { p -> it.imageInfo.timestamp to p }
@@ -503,6 +553,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, Relight) -> Unit, mo
                     recorder.write(SessionFrame(it.imageInfo.timestamp, sensors, result.pose))
                 }
             },
+            stats = exposure,
             onBound = { boundCamera, boundCapture ->
                 camera = boundCamera
                 capture = boundCapture
@@ -618,7 +669,7 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, Relight) -> Unit, mo
                         faceLight?.let { l -> ", light ${l.pattern().name.lowercase()}" }.orEmpty() +
                         heading?.let { h -> ", heading ${h.toInt()}°" }.orEmpty() +
                         lens?.let { l -> ", f ${l.focalMm} mm ${l.sensorWidthMm}×${l.sensorHeightMm} mm ${l.eq35.toInt()} mm-eq" }.orEmpty() +
-                        "\n$sceneInfo",
+                        "\n$sceneInfo $fusionNote",
                     color = Color.White,
                     fontSize = 10.sp,
                     modifier = Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 60.dp),
@@ -639,8 +690,8 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, Relight) -> Unit, mo
             modifier = Modifier.padding(top = 14.dp),
         )
         ShutterRow(
-            match = coach?.matchScore,
-            enabled = capture != null && promptRun == null,
+            match = fusionProgress ?: coach?.matchScore,
+            enabled = capture != null && promptRun == null && fusionProgress == null,
             onShutter = ::takePhoto,
             front = front,
             onFlip = {
@@ -674,6 +725,12 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, Relight) -> Unit, mo
                 recording = recorder.isRecording
             },
             onRecordPose = ::recordPose,
+            deviceInfo = profile?.describe()?.let { "$it\nshot $shot" }?.takeIf { debuggable },
+            captureMode = captureMode,
+            onCaptureMode = {
+                captureMode = it
+                prefs.edit().putString(KEY_CAPTURE, it.name).apply()
+            },
             onDismiss = { showSettings = false },
         )
     }
@@ -693,6 +750,18 @@ private fun CameraWithOverlay(onCaptured: (Uri, LookPreset, Relight) -> Unit, mo
         val score = coach?.matchScore.takeIf { autoCapture && mode == CoachMode.FULL && promptRun == null }
         if (shutter.update(score, System.nanoTime(), face?.blinking == true)) takePhoto()
     }
+}
+
+/** Mean luma (0 to 255) of every 8th pixel each way. */
+private fun meanLuma(b: Bitmap): Float {
+    var sum = 0f
+    var n = 0
+    for (y in 0 until b.height step 8) for (x in 0 until b.width step 8) {
+        val p = b.getPixel(x, y)
+        sum += 0.299f * (p shr 16 and 0xFF) + 0.587f * (p shr 8 and 0xFF) + 0.114f * (p and 0xFF)
+        n++
+    }
+    return if (n == 0) 0f else sum / n
 }
 
 private fun Bitmap.pixels() = IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }

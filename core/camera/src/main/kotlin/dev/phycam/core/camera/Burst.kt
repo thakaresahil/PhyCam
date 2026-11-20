@@ -6,16 +6,27 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.camera.core.Camera
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.core.content.ContextCompat
+import dev.phycam.core.look.Fusion
+import dev.phycam.core.look.YuvFrame
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.log2
+import kotlin.math.roundToInt
 
 /** One burst still: its JPEG file in the app cache, and how far it must turn to stand upright. */
 data class BurstShot(val file: File, val rotationDegrees: Int, val timestampNanos: Long)
@@ -47,6 +58,57 @@ suspend fun ImageCapture.burst(context: Context, count: Int, onShot: (Int) -> Un
     }
 }
 
+/** A Fusion burst: the frames, how far they turn to stand upright, and how many EV darker than the preview they came out. */
+class FusionBurst(val frames: List<YuvFrame>, val rotationDegrees: Int, val underexposedEv: Float)
+
+/**
+ * The Fusion burst: [count] full-size frames at −0.7 EV, each decoded to planes as soon as it arrives;
+ * exposure is put back afterwards. How much darker the frames really are is measured from their EXIF
+ * against the preview's last exposure in [stats], since zero-shutter-lag frames may predate the change.
+ */
+suspend fun ImageCapture.fusionBurst(context: Context, camera: Camera, stats: ExposureStats, count: Int, onShot: (Int) -> Unit): FusionBurst {
+    val previewLight = stats.exposureNanos.toDouble() * stats.iso
+    val exposure = camera.cameraInfo.exposureState
+    val previous = exposure.exposureCompensationIndex
+    if (exposure.isExposureCompensationSupported) {
+        val index = (-Fusion.EV / exposure.exposureCompensationStep.toFloat()).roundToInt()
+        // The future only completes once auto-exposure settles, which never happens while the motion floor
+        // has it switched off; don't let that hold the shot.
+        withTimeoutOrNull(EV_SETTLE_MS) {
+            camera.cameraControl.setExposureCompensationIndex(index.coerceIn(exposure.exposureCompensationRange.lower, exposure.exposureCompensationRange.upper)).await(context)
+        }
+    }
+    try {
+        var rotation = 0
+        var frameLight = 0.0
+        // Two decodes at a time: each full-size bitmap is about 48 MB.
+        val decoder = Dispatchers.Default.limitedParallelism(2)
+        val frames = coroutineScope {
+            (1..count).map { n ->
+                val bytes = takeInMemory(context).use {
+                    rotation = it.imageInfo.rotationDegrees
+                    val buffer = it.planes[0].buffer
+                    ByteArray(buffer.remaining()).also(buffer::get)
+                }
+                ExifInterface(bytes.inputStream()).let { exif ->
+                    frameLight += exif.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, 0.0) * 1e9 *
+                        exif.getAttributeInt(ExifInterface.TAG_ISO_SPEED_RATINGS, 0) / count
+                }
+                onShot(n)
+                async(decoder) {
+                    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    YuvFrame.fromArgb(bitmap.width, bitmap.height) { top, rows, out -> bitmap.getPixels(out, 0, bitmap.width, 0, top, bitmap.width, rows) }
+                        .also { bitmap.recycle() }
+                }
+            }.awaitAll()
+        }
+        val darker = if (previewLight > 0 && frameLight > 0) log2(previewLight / frameLight).toFloat() else 0f
+        return FusionBurst(frames, rotation, darker.coerceIn(0f, Fusion.EV))
+    } finally {
+        if (exposure.isExposureCompensationSupported) camera.cameraControl.setExposureCompensationIndex(previous)
+    }
+}
+
 private suspend fun ImageCapture.takeInMemory(context: Context): ImageProxy = suspendCancellableCoroutine { cont ->
     takePicture(
         ContextCompat.getMainExecutor(context),
@@ -63,6 +125,24 @@ private fun exifOrientation(degrees: Int) = when (degrees) {
     270 -> ExifInterface.ORIENTATION_ROTATE_270
     else -> ExifInterface.ORIENTATION_NORMAL
 }
+
+/** Encodes [bitmap] as a JPEG tagged to turn [rotationDegrees] upright, and saves it to Pictures/PhyCam. */
+fun saveBitmap(context: Context, bitmap: Bitmap, rotationDegrees: Int): Uri? {
+    val file = File(context.cacheDir, "fusion.jpg")
+    try {
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }
+        ExifInterface(file.path).apply {
+            setAttribute(ExifInterface.TAG_ORIENTATION, exifOrientation(rotationDegrees).toString())
+            saveAttributes()
+        }
+        return saveJpeg(context, file)
+    } finally {
+        file.delete()
+    }
+}
+
+private const val JPEG_QUALITY = 95
+private const val EV_SETTLE_MS = 1_000L
 
 /** Copies a JPEG into Pictures/PhyCam. Returns its Uri, or null when it could not be saved. */
 fun saveJpeg(context: Context, file: File): Uri? {

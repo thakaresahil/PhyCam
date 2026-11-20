@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.phycam.core.look.LookPreset
 import dev.phycam.core.look.Lut
+import dev.phycam.core.camera.CaptureMode
 import dev.phycam.core.look.Relight
 import dev.phycam.core.model.BodyPart
 import dev.phycam.core.model.Stage
@@ -430,6 +431,9 @@ internal fun SettingsSheet(
     recording: Boolean?,
     onRecording: () -> Unit,
     onRecordPose: () -> Unit,
+    deviceInfo: String?,
+    captureMode: CaptureMode,
+    onCaptureMode: (CaptureMode) -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF141414)) {
@@ -443,6 +447,17 @@ internal fun SettingsSheet(
                             onClick = { onMode(m) },
                             shape = SegmentedButtonDefaults.itemShape(i, CoachMode.entries.size),
                         ) { Text(m.short, fontSize = 12.sp) }
+                    }
+                }
+            }
+            SettingRow("Capture mode") {
+                SingleChoiceSegmentedButtonRow {
+                    CaptureMode.entries.forEachIndexed { i, m ->
+                        SegmentedButton(
+                            selected = m == captureMode,
+                            onClick = { onCaptureMode(m) },
+                            shape = SegmentedButtonDefaults.itemShape(i, CaptureMode.entries.size),
+                        ) { Text(m.label, fontSize = 12.sp) }
                     }
                 }
             }
@@ -461,6 +476,7 @@ internal fun SettingsSheet(
                     )
                 }
             }
+            if (deviceInfo != null) Text("Camera (debug)\n$deviceInfo", color = Color(0xFFAAAAAA), fontSize = 12.sp)
         }
     }
 }

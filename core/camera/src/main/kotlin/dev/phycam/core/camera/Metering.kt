@@ -1,9 +1,11 @@
 package dev.phycam.core.camera
 
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
 import android.util.Range
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
@@ -71,16 +73,28 @@ private fun sensorPoint(u: Float, v: Float, rotationDegrees: Int): MeteringPoint
 
 /**
  * Pins auto-exposure to 30 fps while the subject moves, so each frame's exposure stays at 1/30 s or
- * shorter; [on] false hands the frame rate back to the camera.
+ * shorter; [on] false hands the frame rate back to the camera. With [floor] (manual-sensor phones), the
+ * exposure is also capped at 1/250 s, with ISO raised to keep the brightness, up to the camera's maximum.
  */
 @OptIn(ExperimentalCamera2Interop::class)
-fun Camera.holdThirtyFps(on: Boolean) {
+fun Camera.holdThirtyFps(on: Boolean, floor: ExposureStats? = null) {
     val control = Camera2CameraControl.from(cameraControl)
     if (!on) {
         control.clearCaptureRequestOptions()
         return
     }
-    control.setCaptureRequestOptions(
-        CaptureRequestOptions.Builder().setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(30, 30)).build(),
-    )
+    val options = CaptureRequestOptions.Builder().setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(30, 30))
+    val maxIso = Camera2CameraInfo.from(cameraInfo).getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)?.upper
+    if (floor != null && maxIso != null && floor.exposureNanos > MOTION_EXPOSURE && floor.iso > 0) {
+        val iso = (floor.iso.toLong() * floor.exposureNanos / MOTION_EXPOSURE).toInt().coerceAtMost(maxIso)
+        options.setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+            .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, MOTION_EXPOSURE)
+            .setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, iso)
+            .setCaptureRequestOption(CaptureRequest.SENSOR_FRAME_DURATION, FRAME_NANOS)
+    }
+    control.setCaptureRequestOptions(options.build())
 }
+
+/** 1/250 s: short enough to freeze a walking subject. */
+private const val MOTION_EXPOSURE = 4_000_000L
+private const val FRAME_NANOS = 33_333_333L
