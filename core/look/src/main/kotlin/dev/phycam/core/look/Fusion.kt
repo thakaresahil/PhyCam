@@ -121,9 +121,9 @@ object Fusion {
     }
 
     /**
-     * Aligns [frame] to [base]: one whole-frame shift found at 1/16 size, then [TILE] px tiles searched ±12 px
+     * Aligns [frame] to [base]: one whole-frame shift (up to ±128 px) found at 1/16 size, then [TILE] px tiles searched ±12 px
      * around it at quarter size and refined ±2 px at full size. Pixel weight = exp(−d² / σ²) from the aligned
-     * quarter-size difference d, σ from its median (most of a frame is still).
+     * quarter-size difference d, σ from its median (most of a frame is still), capped.
      */
     fun align(base: YuvFrame, frame: YuvFrame): Alignment = align(base, Pyramid(base), frame, Pyramid(frame))
 
@@ -136,7 +136,7 @@ object Fusion {
         val dx = IntArray(n)
         val dy = IntArray(n)
         // Tiles searched freely drift tens of pixels on flat areas, so each starts from the whole-frame shift.
-        val global = search(0, 0, 4) { ox, oy -> sad(bs, fs, w16, h16, 0, 0, maxOf(w16, h16), ox, oy) }
+        val global = search(0, 0, 8) { ox, oy -> sad(bs, fs, w16, h16, 0, 0, maxOf(w16, h16), ox, oy) }
         IntStream.range(0, n).parallel().forEach { t ->
             val tx = t % tilesX
             val ty = t / tilesX
@@ -158,7 +158,8 @@ object Fusion {
                 diff[qy * w4 + qx] = abs(bq[qy * w4 + qx] - moved) / 255f
             }
         }
-        val sigma = maxOf(FloatArray((diff.size + 15) / 16) { diff[it * 16] }.sorted()[diff.size / 32] * SIGMA_SCALE, MIN_SIGMA)
+        // Capped: when most of a frame failed to align, its median is no noise level, and an uncapped σ let blocks through.
+        val sigma = (FloatArray((diff.size + 15) / 16) { diff[it * 16] }.sorted()[diff.size / 32] * SIGMA_SCALE).coerceIn(MIN_SIGMA, MAX_SIGMA)
         val weight = FloatArray(diff.size) { exp(-(diff[it] * diff[it]) / (sigma * sigma)) }
         return Alignment(tilesX, tilesY, dx, dy, w4, h4, weight)
     }
@@ -328,6 +329,7 @@ object Fusion {
     private const val MOVE_COST = 0.01f
     private const val SIGMA_SCALE = 4.5f
     private const val MIN_SIGMA = 0.004f
+    private const val MAX_SIGMA = 0.02f
     private const val SHOULDER = 0.8f
     private const val SHADOW_LIFT = 0.15f
     private const val LOCAL_RADIUS = 20

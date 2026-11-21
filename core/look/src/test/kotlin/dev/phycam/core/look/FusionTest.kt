@@ -94,6 +94,18 @@ class FusionTest {
     }
 
     @Test
+    fun `frames that cannot be aligned stay out of the merge`() {
+        // Nothing lines up (a fast swing, here a negative), so σ from the median would let every frame in.
+        val base = frame(1, noise = 2f)
+        val frames = listOf(base) + (2..6).map { frame(it, noise = 2f).let { f -> YuvFrame(w, h, ByteArray(w * h) { i -> (255 - (f.y[i].toInt() and 0xFF)).toByte() }, f.u, f.v) } }
+        val merged = Fusion.merge(frames, 0, frames.map { Fusion.align(base, it) })
+
+        var diff = 0.0
+        for (i in 0 until w * h) diff += kotlin.math.abs(merged.y[i] * 255 - (base.y[i].toInt() and 0xFF))
+        assertThat(diff / (w * h)).isLessThan(4.0)
+    }
+
+    @Test
     fun `the tone curve is monotonic, keeps black and rolls off highlights`() {
         assertThat(Fusion.curve(0f)).isEqualTo(0f)
         var last = 0f
