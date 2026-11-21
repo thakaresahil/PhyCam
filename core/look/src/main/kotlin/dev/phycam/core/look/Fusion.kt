@@ -129,24 +129,23 @@ object Fusion {
 
     fun align(base: YuvFrame, bp: Pyramid, frame: YuvFrame, fp: Pyramid): Alignment {
         val bq = bp.quarter; val fq = fp.quarter; val w4 = bp.w4; val h4 = bp.h4
-        val bs = bp.sixteenth; val fs = fp.sixteenth; val w16 = bp.w16; val h16 = bp.h16
         val tilesX = (base.width + TILE - 1) / TILE
         val tilesY = (base.height + TILE - 1) / TILE
         val n = tilesX * tilesY
         val dx = IntArray(n)
         val dy = IntArray(n)
         // Tiles searched freely drift tens of pixels on flat areas, so each starts from the whole-frame shift.
-        val global = search(0, 0, 8) { ox, oy -> sad(bs, fs, w16, h16, 0, 0, maxOf(w16, h16), ox, oy) }
+        val global = globalShift(bp, fp)
         IntStream.range(0, n).parallel().forEach { t ->
             val tx = t % tilesX
             val ty = t / tilesX
             val qx = tx * TILE / 4; val qy = ty * TILE / 4
-            val best = search(unpackX(global) * 4, unpackY(global) * 4, 3) { ox, oy -> sad(bq, fq, w4, h4, qx, qy, TILE / 4, ox, oy) }
-            val full = search(unpackX(best) * 4, unpackY(best) * 4, 2) { ox, oy ->
+            val best = search(shiftX(global) * 4, shiftY(global) * 4, QUARTER_RADIUS) { ox, oy -> sad(bq, fq, w4, h4, qx, qy, TILE / 4, ox, oy) }
+            val full = search(shiftX(best) * 4, shiftY(best) * 4, FULL_RADIUS) { ox, oy ->
                 sad(base.y, frame.y, base.width, base.height, tx * TILE, ty * TILE, TILE, ox, oy, FULL_STEP)
             }
-            dx[t] = unpackX(full)
-            dy[t] = unpackY(full)
+            dx[t] = shiftX(full)
+            dy[t] = shiftY(full)
         }
         // Per pixel, not per tile: an edge that slipped is a few pixels of a tile, lost in a tile-wide average.
         val diff = FloatArray(w4 * h4)
@@ -159,10 +158,20 @@ object Fusion {
             }
         }
         // Capped: when most of a frame failed to align, its median is no noise level, and an uncapped σ let blocks through.
-        val sigma = (FloatArray((diff.size + 15) / 16) { diff[it * 16] }.sorted()[diff.size / 32] * SIGMA_SCALE).coerceIn(MIN_SIGMA, MAX_SIGMA)
+        val sigma = sigma(FloatArray((diff.size + 15) / 16) { diff[it * 16] }, diff.size)
         val weight = FloatArray(diff.size) { exp(-(diff[it] * diff[it]) / (sigma * sigma)) }
         return Alignment(tilesX, tilesY, dx, dy, w4, h4, weight)
     }
+
+    /** Whole-frame shift of [fp] against [bp] at 1/16 size, packed; see [shiftX] and [shiftY]. */
+    fun globalShift(bp: Pyramid, fp: Pyramid): Int =
+        search(0, 0, GLOBAL_RADIUS) { ox, oy -> sad(bp.sixteenth, fp.sixteenth, bp.w16, bp.h16, 0, 0, maxOf(bp.w16, bp.h16), ox, oy) }
+
+    /** Weight σ from every 16th quarter-size difference ([samples]) of [n]: their median, scaled and capped. */
+    fun sigma(samples: FloatArray, n: Int): Float = (samples.sorted()[n / 32] * SIGMA_SCALE).coerceIn(MIN_SIGMA, MAX_SIGMA)
+
+    /** The wide blur [toneMap] takes local contrast from, of the toned quarter-size luma [small]. */
+    fun toneBlur(small: FloatArray, w4: Int, h4: Int): FloatArray = boxMean(boxMean(small, w4, h4, LOCAL_RADIUS / 4), w4, h4, LOCAL_RADIUS / 4)
 
     /** Merges [frames] onto frames[[base]] using [alignments] (one per frame; the base's is ignored). */
     fun merge(frames: List<YuvFrame>, base: Int, alignments: List<Alignment?>): Planes {
@@ -246,7 +255,7 @@ object Fusion {
             for (k in 0 until 16) s += p.y[minOf(y * 4 + k / 4, h - 1) * w + minOf(x * 4 + k % 4, w - 1)]
             small[y * w4 + x] = curve(s / 16)
         }
-        val blur = boxMean(boxMean(small, w4, h4, LOCAL_RADIUS / 4), w4, h4, LOCAL_RADIUS / 4)
+        val blur = toneBlur(small, w4, h4)
         val ratio = FloatArray(p.chromaWidth * p.chromaHeight)
         IntStream.range(0, h).parallel().forEach { y ->
             for (x in 0 until w) {
@@ -320,20 +329,23 @@ object Fusion {
     }
 
     private fun pack(x: Int, y: Int) = ((x + 1024) shl 16) or (y + 1024)
-    private fun unpackX(p: Int) = (p shr 16) - 1024
-    private fun unpackY(p: Int) = (p and 0xFFFF) - 1024
+    fun shiftX(p: Int) = (p shr 16) - 1024
+    fun shiftY(p: Int) = (p and 0xFFFF) - 1024
 
     const val TILE = 64
     private const val TILE_SHIFT = 6
-    private const val FULL_STEP = 2
-    private const val MOVE_COST = 0.01f
+    private const val GLOBAL_RADIUS = 8
+    const val QUARTER_RADIUS = 3
+    const val FULL_RADIUS = 2
+    const val FULL_STEP = 2
+    const val MOVE_COST = 0.01f
     private const val SIGMA_SCALE = 4.5f
     private const val MIN_SIGMA = 0.004f
     private const val MAX_SIGMA = 0.02f
-    private const val SHOULDER = 0.8f
-    private const val SHADOW_LIFT = 0.15f
+    const val SHOULDER = 0.8f
+    const val SHADOW_LIFT = 0.15f
     private const val LOCAL_RADIUS = 20
-    private const val LOCAL_AMOUNT = 0.3f
+    const val LOCAL_AMOUNT = 0.3f
 }
 
 /** Bilinear sample of a [w] × [h] float grid at normalised ([u], [v]). */

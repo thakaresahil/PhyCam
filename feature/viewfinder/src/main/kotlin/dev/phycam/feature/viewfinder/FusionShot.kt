@@ -16,6 +16,7 @@ import dev.phycam.core.perception.MultiClassSegmenter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 /**
@@ -36,12 +37,21 @@ internal suspend fun fusionShot(context: Context, capture: ImageCapture, scene: 
             try {
                 // Skin mattes from the base frame, found while the merge runs.
                 val skinJob = async { skinMask(context, frames[base], rotation) }
-                val alignments = frames.indices.map { if (it == base) null else Fusion.align(frames[base], pyramids[base], frames[it], pyramids[it]) }
-                val planes = Fusion.merge(frames, base, alignments)
-                Fusion.toneMap(planes)
-                Finishing.apply(planes, skinJob.await(), scene?.let(::skyMask), rotation)
-                bitmapOf(planes.width, planes.height) { x, y -> planes.argbAt(x, y) }
-                    .let { b -> saveBitmap(context, b, rotation, replace = first).also { b.recycle() } }
+                val sky = scene?.let(::skyMask)
+                val photo = try {
+                    GpuFusion.finish(frames, base, pyramids, sky, rotation) { runBlocking { skinJob.await() } }
+                } catch (e: Exception) {
+                    // No ES 3.1 or a driver refusing a pass: the CPU path below gives the same photo, only slower.
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    null
+                } ?: run {
+                    val alignments = frames.indices.map { if (it == base) null else Fusion.align(frames[base], pyramids[base], frames[it], pyramids[it]) }
+                    val planes = Fusion.merge(frames, base, alignments)
+                    Fusion.toneMap(planes)
+                    Finishing.apply(planes, skinJob.await(), sky, rotation)
+                    bitmapOf(planes.width, planes.height) { x, y -> planes.argbAt(x, y) }
+                }
+                saveBitmap(context, photo, rotation, replace = first).also { photo.recycle() }
             } catch (e: Exception) {
                 // An uncaught error here would take the app down; the sharp single frame stays as the photo.
                 if (e is kotlinx.coroutines.CancellationException) throw e

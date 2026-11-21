@@ -12,23 +12,10 @@ object Finishing {
     fun apply(p: Planes, skin: PersonMask?, sky: PersonMask?, rotation: Int) {
         val w = p.width
         val h = p.height
-        // Masks resampled once onto a quarter-size grid in the planes' own orientation, read bilinear so they never step.
         val gw = (w + 3) / 4
         val gh = (h + 3) / 4
-        fun grid(m: PersonMask?): FloatArray? = m?.let {
-            FloatArray(gw * gh) { i ->
-                val u = (i % gw * 4 + 2f) / w
-                val v = (i / gw * 4 + 2f) / h
-                when (rotation) {
-                    90 -> m.at(1 - v, u)
-                    180 -> m.at(1 - u, 1 - v)
-                    270 -> m.at(v, 1 - u)
-                    else -> m.at(u, v)
-                }
-            }
-        }
-        val skinGrid = grid(skin)
-        val skyGrid = grid(sky)
+        val skinGrid = skin?.let { maskGrid(it, rotation, w, h) }
+        val skyGrid = sky?.let { maskGrid(it, rotation, w, h) }
         fun mask(g: FloatArray?, x: Int, y: Int) = if (g == null) 0f else sampleGrid(g, gw, gh, (x + 0.5f) / (gw * 4), (y + 0.5f) / (gh * 4))
         val tmp = FloatArray(w * h)
 
@@ -70,6 +57,22 @@ object Finishing {
         boxInto(tmp, p.v, cw, ch)
     }
 
+    /** [m] resampled onto a quarter-size grid ((w + 3) / 4 × (h + 3) / 4) in the planes' own orientation, read bilinear so it never steps. */
+    fun maskGrid(m: PersonMask, rotation: Int, w: Int, h: Int): FloatArray {
+        val gw = (w + 3) / 4
+        val gh = (h + 3) / 4
+        return FloatArray(gw * gh) { i ->
+            val u = (i % gw * 4 + 2f) / w
+            val v = (i / gw * 4 + 2f) / h
+            when (rotation) {
+                90 -> m.at(1 - v, u)
+                180 -> m.at(1 - u, 1 - v)
+                270 -> m.at(v, 1 - u)
+                else -> m.at(u, v)
+            }
+        }
+    }
+
     /** Bilateral filter of one sample along a line: [start] + [at] × [stride] in [src], the line [n] long. */
     private fun bilateral(src: FloatArray, start: Int, at: Int, n: Int, stride: Int, skin: Float): Float {
         val centre = src[start + at * stride]
@@ -101,20 +104,20 @@ object Finishing {
         }
     }
 
-    private const val RADIUS = 3
+    const val RADIUS = 3
     private const val SPATIAL_SIGMA = 3f
     const val SKIN_RANGE = 0.04f
     // Only the noise the merge left: wider ranges flatten texture into blotches.
     const val BACKGROUND_RANGE = 0.03f
-    private const val LUT_SIZE = 512
-    private const val LUT_SCALE = 512f
-    private const val SHARP_AMOUNT = 0.4f
+    const val LUT_SIZE = 512
+    const val LUT_SCALE = 512f
+    const val SHARP_AMOUNT = 0.4f
     const val SKY_PULL = 0.1f
     const val SKY_FROM = 0.8f
-    private val SPATIAL = FloatArray(2 * RADIUS + 1) { exp(-((it - RADIUS) * (it - RADIUS)) / (2 * SPATIAL_SIGMA * SPATIAL_SIGMA)) }
+    val SPATIAL = FloatArray(2 * RADIUS + 1) { exp(-((it - RADIUS) * (it - RADIUS)) / (2 * SPATIAL_SIGMA * SPATIAL_SIGMA)) }
     private val SKIN_RANGE_LUT = FloatArray(LUT_SIZE) { exp(-((it / LUT_SCALE) * (it / LUT_SCALE)) / (2 * SKIN_RANGE * SKIN_RANGE)) }
     private val BG_RANGE_LUT = FloatArray(LUT_SIZE) { exp(-((it / LUT_SCALE) * (it / LUT_SCALE)) / (2 * BACKGROUND_RANGE * BACKGROUND_RANGE)) }
 
     /** Gaussian, sigma 1.2 px, five taps. */
-    private val SHARP_KERNEL = FloatArray(5) { exp(-((it - 2) * (it - 2)) / (2 * 1.2f * 1.2f)) }.let { k -> val s = k.sum(); FloatArray(5) { k[it] / s } }
+    val SHARP_KERNEL = FloatArray(5) { exp(-((it - 2) * (it - 2)) / (2 * 1.2f * 1.2f)) }.let { k -> val s = k.sum(); FloatArray(5) { k[it] / s } }
 }
