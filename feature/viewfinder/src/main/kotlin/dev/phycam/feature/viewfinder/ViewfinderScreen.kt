@@ -422,6 +422,7 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
     // shortcut: a change of shot (capture mode, or Auto's night switch on phones with extensions) rebinds and
     // restarts the models; split binding from model loading if that pause shows up in use.
     if (profile != null) DisposableEffect(lifecycleOwner, front, shot) {
+        val boundFront = front
         // The models stay loaded app-wide on these two threads, so a camera flip does not reload them.
         val executor = PerceptionHost.poseThread
         val sceneExecutor = PerceptionHost.sceneThread
@@ -568,7 +569,8 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
                         ),
                     )
                     coach = state
-                    if (switchMs == null && flippedAt != 0L) switchMs = (System.nanoTime() - flippedAt) / 1_000_000
+                    // Frames from the old camera can still arrive just after a flip; only time the new one's.
+                    if (switchMs == null && flippedAt != 0L && boundFront == front) switchMs = (System.nanoTime() - flippedAt) / 1_000_000
                     state.speak?.let { words -> if (voiceOn) tts.speak(words, TextToSpeech.QUEUE_FLUSH, null, words) }
                     recorder.write(SessionFrame(it.imageInfo.timestamp, sensors, result.pose))
                 }
