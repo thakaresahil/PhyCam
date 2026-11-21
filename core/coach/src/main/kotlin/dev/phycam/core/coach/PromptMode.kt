@@ -8,7 +8,6 @@ import kotlin.random.Random
 /**
  * A small action that makes natural movement. [screen] is the card line (five words or fewer),
  * [spoken] the full instruction; [tags] are the ADE20K classes it needs, empty when it suits anywhere.
- * shortcut: English only; move to string resources when Hindi is added.
  */
 data class Prompt(val screen: String, val spoken: String, val tags: Set<String> = emptySet())
 

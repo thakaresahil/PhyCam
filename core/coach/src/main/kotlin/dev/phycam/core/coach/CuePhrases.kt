@@ -11,7 +11,6 @@ import dev.phycam.core.coach.Joint.RIGHT_SHOULDER_JOINT
 
 /**
  * What to say to the subject, from their own left and right.
- * shortcut: English only; move to string resources when a second language is added.
  */
 fun Correction.phrase(): String {
     val open = deltaDegrees > 0

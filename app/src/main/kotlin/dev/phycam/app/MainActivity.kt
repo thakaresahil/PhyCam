@@ -18,6 +18,7 @@ import dev.phycam.core.look.LookPreset
 import dev.phycam.core.look.Relight
 import dev.phycam.core.perception.PerceptionHost
 import dev.phycam.core.ui.PhyCamTheme
+import dev.phycam.core.ui.Lang
 import dev.phycam.core.ui.Prefs
 import dev.phycam.feature.gallery.GalleryScreen
 import dev.phycam.feature.onboarding.OnboardingScreen
@@ -42,6 +43,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val prefs = Prefs.of(this)
+        Lang.load(this)
         setContent {
             PhyCamTheme {
                 var onboarded by remember { mutableStateOf(prefs.getBoolean(Prefs.ONBOARDED, false)) }

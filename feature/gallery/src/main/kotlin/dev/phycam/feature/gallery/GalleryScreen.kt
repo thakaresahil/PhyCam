@@ -1,5 +1,6 @@
 package dev.phycam.feature.gallery
 
+import dev.phycam.core.ui.t
 import android.content.ContentUris
 import android.database.ContentObserver
 import android.os.Handler
@@ -79,10 +80,10 @@ fun GalleryScreen(onOpen: (Uri) -> Unit, onBack: () -> Unit, modifier: Modifier 
         }
     }
     Column(modifier.fillMaxSize().background(Color(0xFF0A0A0A)).statusBarsPadding()) {
-        Text("Photos", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp))
+        Text(t("Photos"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp))
         val list = photos
         if (list != null && list.isEmpty()) {
-            Text("No photos yet", color = Color(0xFFAAAAAA), modifier = Modifier.padding(16.dp))
+            Text(t("No photos yet"), color = Color(0xFFAAAAAA), modifier = Modifier.padding(16.dp))
         }
         LazyVerticalGrid(GridCells.Fixed(3), contentPadding = PaddingValues(2.dp)) {
             items(list.orEmpty(), key = { it.toString() }) { uri ->
@@ -101,12 +102,12 @@ private fun Thumb(uri: Uri, edited: Boolean, onClick: () -> Unit) {
     }
     Box(
         Modifier.padding(2.dp).aspectRatio(1f).background(Color(0xFF1D1D1D)).clickable(onClick = onClick)
-            .semantics { contentDescription = if (edited) "Edited photo" else "Photo" },
+            .semantics { contentDescription = t(if (edited) "Edited photo" else "Photo") },
     ) {
         thumb?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         if (edited) {
             Text(
-                "EDIT",
+                t("EDIT"),
                 color = Color.Black,
                 fontSize = 9.sp,
                 fontWeight = FontWeight.Bold,

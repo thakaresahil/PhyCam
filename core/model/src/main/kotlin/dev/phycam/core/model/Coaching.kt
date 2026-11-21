@@ -8,7 +8,7 @@ enum class StageStatus { OFF, WAITING, ACTIVE, DONE }
 /**
  * One problem a rule found. [key] is stable (e.g. "placement.height.lower") so timing can follow it
  * from frame to frame; [severity] runs 0 to 1.
- * shortcut: [cue] is English text; move to string resources when Hindi is added.
+ * [cue] is English; [Hindi] swaps it where it is shown or spoken.
  */
 data class Finding(val stage: Stage, val key: String, val severity: Float, val cue: String, val target: Target? = null)
 

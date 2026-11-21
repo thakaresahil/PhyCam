@@ -2,16 +2,28 @@ package dev.phycam.core.coach
 
 import com.google.common.truth.Truth.assertWithMessage
 import dev.phycam.core.model.BodyPart
+import dev.phycam.core.model.Hindi
 import org.junit.jupiter.api.Test
 
 class CueWordsTest {
-    @Test
-    fun `every on-screen cue is five words or fewer`() {
-        val cues = Joint.entries.flatMap { listOf(Correction(it, 30f).phrase(), Correction(it, -30f).phrase()) } +
+    private val cues get() = Joint.entries.flatMap { listOf(Correction(it, 30f).phrase(), Correction(it, -30f).phrase()) } +
             BodyPart.entries.map { EdgeCut(it, Edge.BOTTOM).phrase() } +
             listOf(STEP_BACK) + PHASE_3_CUES +
             placementCues() + BODY_CHECKS.map { it.cue } + listOf("Turn a little more", "Face me a little more")
+
+    @Test
+    fun `every on-screen cue is five words or fewer`() {
         for (cue in cues) assertWithMessage(cue).that(cue.split(' ').size).isAtMost(5)
+    }
+
+    @Test
+    fun `every cue and prompt has Hindi of five words or fewer on screen`() {
+        for (cue in cues + PROMPTS.map { it.screen } + listOf("Golden hour, 12 min left", "Golden hour in 5 min")) {
+            assertWithMessage(cue).that(Hindi.has(cue)).isTrue()
+            assertWithMessage(cue).that(Hindi.of(cue).split(' ').size).isAtMost(5)
+        }
+        for (p in PROMPTS) assertWithMessage(p.spoken).that(Hindi.has(p.spoken)).isTrue()
+        assertWithMessage("pattern").that(Hindi.of("Lower to waist height")).isEqualTo("कमर तक नीचे करें")
     }
 
     // Kept in step with the face, light, framing and hold rules by hand.

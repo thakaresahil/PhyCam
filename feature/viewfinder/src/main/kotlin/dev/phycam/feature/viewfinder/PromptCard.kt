@@ -1,5 +1,6 @@
 package dev.phycam.feature.viewfinder
 
+import dev.phycam.core.ui.t
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -45,8 +46,8 @@ internal fun PromptCard(run: PromptRun, modifier: Modifier = Modifier) {
         modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.8f)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text("PROMPT", color = Accent, fontSize = 10.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
-        Text(run.prompt.screen, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Text(t("PROMPT"), color = Accent, fontSize = 10.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
+        Text(t(run.prompt.screen), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             repeat(BURST_SHOTS) { i ->
                 Box(Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(2.dp)).background(if (i < run.shot) Accent else Color.White.copy(alpha = 0.25f)))

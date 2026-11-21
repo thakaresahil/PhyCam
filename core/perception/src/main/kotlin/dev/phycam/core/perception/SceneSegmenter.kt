@@ -37,9 +37,9 @@ class SceneSegmenter(context: Context) : AutoCloseable {
         // shortcut: squashes the frame to a square, fine for coverage; crop or pad once we place props.
         Bitmap.createScaledBitmap(upright, SIZE, SIZE, true).getPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)
         for ((i, p) in pixels.withIndex()) {
-            rgb[i * 3] = (p shr 16 and 0xFF) / 255f
-            rgb[i * 3 + 1] = (p shr 8 and 0xFF) / 255f
-            rgb[i * 3 + 2] = (p and 0xFF) / 255f
+            rgb[i * 3] = (p shr 16 and 0xFF) / 127.5f - 1f
+            rgb[i * 3 + 1] = (p shr 8 and 0xFF) / 127.5f - 1f
+            rgb[i * 3 + 2] = (p and 0xFF) / 127.5f - 1f
         }
         inputs[0].writeFloat(rgb)
         model.run(inputs, outputs)
@@ -47,10 +47,11 @@ class SceneSegmenter(context: Context) : AutoCloseable {
 
         val labels = ByteArray(OUT * OUT)
         for (cell in labels.indices) {
-            val base = cell * CLASSES
-            var best = 0
-            for (c in 1 until CLASSES) if (logits[base + c] > logits[base + best]) best = c
-            labels[cell] = best.toByte()
+            val base = cell * (CLASSES + 1)
+            // Output 0 is DeepLab's "unlabelled" class; 1 to 150 are the ADE20K labels.
+            var best = 1
+            for (c in 2..CLASSES) if (logits[base + c] > logits[base + best]) best = c
+            labels[cell] = (best - 1).toByte()
         }
         return Segmentation(OUT, OUT, labels, names)
     }
@@ -63,10 +64,11 @@ class SceneSegmenter(context: Context) : AutoCloseable {
 
     private companion object {
         const val TAG = "SceneSegmenter"
-        const val MODEL = "segformer_b0_ade20k.tflite"
+        // DeepLabV3 MobileNetV2 ADE20K from the TensorFlow model zoo (Apache 2.0), float16 LiteRT.
+        const val MODEL = "deeplabv3_mnv2_ade20k.tflite"
         const val LABELS = "ade20k_labels.txt"
-        const val SIZE = 512
-        const val OUT = 128
+        const val SIZE = 513
+        const val OUT = 129
         const val CLASSES = 150
     }
 }

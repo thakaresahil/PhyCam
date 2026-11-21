@@ -1,5 +1,6 @@
 package dev.phycam.feature.viewfinder
 
+import dev.phycam.core.ui.t
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -66,8 +67,8 @@ internal fun Targets(coach: CoachState?, aspect: Float, mirrored: Boolean, modif
             drawRect(want.copy(alpha = alpha), Offset(f.left, wantY - 2.dp.toPx()), Size(16.dp.toPx(), 4.dp.toPx()))
             drawRect(now.copy(alpha = alpha), Offset(f.left, tickY - 1.5.dp.toPx()), Size(12.dp.toPx(), 3.dp.toPx()))
             val style = TextStyle(fontSize = 11.sp)
-            drawText(measurer, b.label, Offset(f.left + 20.dp.toPx(), wantY - 8.dp.toPx()), style.copy(color = want.copy(alpha = alpha)))
-            drawText(measurer, "lens now", Offset(f.left + 16.dp.toPx(), tickY - 8.dp.toPx()), style.copy(color = now.copy(alpha = alpha)))
+            drawText(measurer, t(b.label), Offset(f.left + 20.dp.toPx(), wantY - 8.dp.toPx()), style.copy(color = want.copy(alpha = alpha)))
+            drawText(measurer, t("lens now"), Offset(f.left + 16.dp.toPx(), tickY - 8.dp.toPx()), style.copy(color = now.copy(alpha = alpha)))
         }
         frame?.let { t ->
             val a = f.point(t.box.left, t.box.top)

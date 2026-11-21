@@ -125,12 +125,15 @@ import dev.phycam.core.poselib.PoseLibrary
 import dev.phycam.core.perception.toUprightBitmap
 import dev.phycam.core.sensors.orientationFlow
 import java.io.File
-import androidx.compose.ui.platform.LocalLocale
 import dev.phycam.core.coach.ReviewNotes
 import dev.phycam.core.perception.PerceptionHost
+import dev.phycam.core.model.Hindi
+import dev.phycam.core.ui.Lang
 import dev.phycam.core.ui.Prefs
+import dev.phycam.core.ui.t
 import kotlin.math.abs
 import dev.phycam.core.model.Landmark
+import java.util.Locale
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -148,6 +151,7 @@ private const val FACE_MIN_EYES = 0.04f
 /** Gyroscope speed (rad/s) under which the phone counts as held steady. */
 private const val STEADY = 0.1f
 private const val TIMER_MS = 5_000L
+private val HINDI = Locale.forLanguageTag("hi-IN")
 private const val RECORD_POSE_MS = 5_000L
 
 /** How much coaching to show: everything, only the level and crop warnings, or nothing. */
@@ -204,8 +208,8 @@ fun ViewfinderScreen(onCaptured: (Captured) -> Unit, onGallery: () -> Unit, onRe
             verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("PhyCam needs the camera to coach your photos.")
-            Button(onClick = { launcher.launch(requiredPermissions.toTypedArray()) }) { Text("Allow camera") }
+            Text(t("PhyCam needs the camera to coach your photos."))
+            Button(onClick = { launcher.launch(requiredPermissions.toTypedArray()) }) { Text(t("Allow camera")) }
         }
     }
 }
@@ -258,7 +262,6 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
     var stagesOn by remember {
         mutableStateOf(prefs.getStringSet(KEY_STAGES, null)?.mapNotNull { n -> Stage.entries.firstOrNull { it.name == n } }?.toSet() ?: Stage.entries.toSet())
     }
-    var language by remember { mutableStateOf(prefs.getString(Prefs.LANGUAGE, null) ?: "en") }
     var perfOn by remember { mutableStateOf(prefs.getBoolean(KEY_PERF, false)) }
     var dotsTip by remember { mutableStateOf(!prefs.getBoolean(KEY_DOTS_TIP, false)) }
     // Debug: time from a camera flip to the first frame the coach judges on the new camera.
@@ -273,6 +276,19 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
     var prop by remember { mutableStateOf<Pair<String, Prop>?>(null) }
     val tts = remember { TextToSpeech(context) {} }
     DisposableEffect(Unit) { onDispose { tts.shutdown() } }
+    var voiceLocale by remember { mutableStateOf<Locale?>(null) }
+    fun hindiVoice() = tts.isLanguageAvailable(HINDI) >= TextToSpeech.LANG_AVAILABLE
+    // Hindi words need the hi-IN voice; without it the English cue is spoken instead.
+    fun say(words: String, id: String) {
+        if (!voiceOn) return
+        val hindi = Lang.hindi && hindiVoice()
+        val locale = if (hindi) HINDI else Locale.ENGLISH
+        if (locale != voiceLocale) {
+            tts.language = locale
+            voiceLocale = locale
+        }
+        tts.speak(if (hindi) Hindi.of(words) else words, TextToSpeech.QUEUE_FLUSH, null, id)
+    }
     // Pose detection for burst stills, run on the analysis thread; null while the camera is closed.
     var detectStill by remember { mutableStateOf<((Bitmap, Long) -> PoseDetection)?>(null) }
     var faceStill by remember { mutableStateOf<((Bitmap, Long) -> FaceFrame?)?>(null) }
@@ -328,11 +344,11 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
                     if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         onCaptured(Captured(uri, chosenLook, chosenLight, notes))
                     } else {
-                        Toast.makeText(context, if (uri != null) "Saved" else "Couldn't save the photo", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, t(if (uri != null) "Saved" else "Couldn't save the photo"), Toast.LENGTH_SHORT).show()
                     }
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
-                    Toast.makeText(context, "Couldn't take the photo", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, t("Couldn't take the photo"), Toast.LENGTH_SHORT).show()
                 } finally {
                     bursting.set(false)
                     fusionProgress = null
@@ -344,7 +360,7 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
             if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 onCaptured(Captured(uri, chosenLook, chosenLight, notes))
             } else {
-                Toast.makeText(context, if (uri != null) "Saved" else "Couldn't save the photo", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, t(if (uri != null) "Saved" else "Couldn't save the photo"), Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -360,7 +376,7 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
         val chosenTemplate = template?.landmarks
         val notes = notesNow()
         promptRun = PromptRun(prompt)
-        if (voiceOn) tts.speak(prompt.spoken, TextToSpeech.QUEUE_FLUSH, null, "prompt")
+        say(prompt.spoken, "prompt")
         scope.launch {
             try {
                 // shortcut: waits out the speech by its length (about 15 characters a second); use an utterance listener if it drifts.
@@ -372,11 +388,11 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
                 if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     onCaptured(Captured(uri, chosenLook, chosenLight, notes, shots.map { it.file }, best))
                 } else {
-                    Toast.makeText(context, if (uri != null) "Saved" else "Couldn't save the photo", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, t(if (uri != null) "Saved" else "Couldn't save the photo"), Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                Toast.makeText(context, "Couldn't take the burst", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, t("Couldn't take the burst"), Toast.LENGTH_SHORT).show()
             } finally {
                 bursting.set(false)
                 promptRun = null
@@ -571,7 +587,7 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
                     coach = state
                     // Frames from the old camera can still arrive just after a flip; only time the new one's.
                     if (switchMs == null && flippedAt != 0L && boundFront == front) switchMs = (System.nanoTime() - flippedAt) / 1_000_000
-                    state.speak?.let { words -> if (voiceOn) tts.speak(words, TextToSpeech.QUEUE_FLUSH, null, words) }
+                    state.speak?.let { words -> say(words, words) }
                     recorder.write(SessionFrame(it.imageInfo.timestamp, sensors, result.pose))
                 }
             },
@@ -630,7 +646,7 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
     }
     // The preview is mirrored for selfies, so the lit side flips with it.
     val side = faceLight?.lightSide()?.let { if (front) (if (it == Edge.LEFT) "right" else "left") else it.name.lowercase() }
-    val lightNote = listOfNotNull(side?.let { "Light from $it" }, golden).joinToString(" · ").ifEmpty { null }
+    val lightNote = listOfNotNull(side?.let { t("Light from $it") }, golden?.let(::t)).joinToString(" · ").ifEmpty { null }
         .takeIf { mode == CoachMode.FULL }
 
     Column(modifier.fillMaxSize().background(ChromeColor).statusBarsPadding().navigationBarsPadding()) {
@@ -737,11 +753,10 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
             },
             voiceOn = voiceOn,
             onVoice = ::changeVoice,
-            // shortcut: Hindi is offered but not spoken yet; the cues follow in the Hindi pass.
-            language = language.takeIf { LocalLocale.current.platformLocale.language == "hi" },
+            language = if (Lang.hindi) "hi" else "en",
             onLanguage = {
-                language = it
-                prefs.edit().putString(Prefs.LANGUAGE, it).apply()
+                Lang.set(context, it)
+                if (Lang.hindi && !hindiVoice()) Toast.makeText(context, t("Hindi voice not installed, speaking English"), Toast.LENGTH_LONG).show()
             },
             onReplayIntro = {
                 showSettings = false

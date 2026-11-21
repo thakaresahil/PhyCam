@@ -1,5 +1,6 @@
 package dev.phycam.feature.review
 
+import dev.phycam.core.ui.t
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -75,12 +76,12 @@ internal fun ReviewCard(notes: ReviewNotes?, burst: List<File>, picked: Int, onP
         ) {
             Box(Modifier.align(Alignment.CenterHorizontally).size(width = 32.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF555555)))
             if (notes != null && notes.wentWell.isNotEmpty()) {
-                Text("What went well", color = Color(0xFFAAAAAA), fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                for (line in notes.wentWell) Text("✓  $line", color = Good, fontSize = 14.sp)
+                Text(t("What went well"), color = Color(0xFFAAAAAA), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                for (line in notes.wentWell) Text("✓  ${t(line)}", color = Good, fontSize = 14.sp)
             }
             notes?.tryNext?.let {
-                Text("Try next time", color = Color(0xFFAAAAAA), fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                Text(it, color = Accent, fontSize = 14.sp)
+                Text(t("Try next time"), color = Color(0xFFAAAAAA), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                Text(t(it), color = Accent, fontSize = 14.sp)
             }
             if (burst.isNotEmpty()) BurstStrip(burst, picked, onPick)
         }
@@ -101,7 +102,7 @@ private fun BurstStrip(burst: List<File>, picked: Int, onPick: (Int) -> Unit) {
                 Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF2A2A2A))
                     .border(2.dp, if (i == picked) Accent else Color.Transparent, RoundedCornerShape(6.dp))
                     .clickable { onPick(i) }
-                    .semantics { contentDescription = "Burst frame ${i + 1}${if (i == picked) ", chosen" else ""}" },
+                    .semantics { contentDescription = t("Burst frame ${i + 1}${if (i == picked) ", chosen" else ""}") },
             ) {
                 thumbs.getOrNull(i)?.let { Image(it.asImageBitmap(), null, Modifier.size(44.dp), contentScale = ContentScale.Crop) }
             }

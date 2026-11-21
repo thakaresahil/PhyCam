@@ -1,5 +1,6 @@
 package dev.phycam.feature.review
 
+import dev.phycam.core.ui.t
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -170,15 +171,15 @@ fun ReviewScreen(
             }
             val m = maps
             if (original) {
-                Image(image.asImageBitmap(), "Original photo", Modifier.fillMaxSize().then(holdOriginal), contentScale = ContentScale.Fit)
+                Image(image.asImageBitmap(), t("Original photo"), Modifier.fillMaxSize().then(holdOriginal), contentScale = ContentScale.Fit)
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && preview != null && m != null) {
-                Canvas(Modifier.fillMaxSize().then(holdOriginal).then(dragLight).semantics { contentDescription = "Photo" }) {
+                Canvas(Modifier.fillMaxSize().then(holdOriginal).then(dragLight).semantics { contentDescription = t("Photo") }) {
                     val (left, top, scale) = fit(size)
                     preview.update(recipe, light(image, m), strength, left, top, scale)
                     drawRect(ShaderBrush(preview.shader))
                 }
             } else {
-                Image((shown ?: image).asImageBitmap(), "Photo", Modifier.fillMaxSize().then(holdOriginal).then(dragLight), contentScale = ContentScale.Fit)
+                Image((shown ?: image).asImageBitmap(), t("Photo"), Modifier.fillMaxSize().then(holdOriginal).then(dragLight), contentScale = ContentScale.Fit)
             }
             if (recipe.puck && m != null && !original) {
                 Canvas(Modifier.fillMaxSize()) {
@@ -191,10 +192,10 @@ fun ReviewScreen(
         }
         if (maps == null || (!gpu && shown == null)) CircularProgressIndicator(Modifier.align(Alignment.Center))
         if (finishing) {
-            Text("Finishing…", color = Color.White, modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(16.dp))
+            Text(t("Finishing…"), color = Color.White, modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(16.dp))
         }
         if (recipe.puck) {
-            Text("Drag to move the light", color = Color.White, modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(16.dp))
+            Text(t("Drag to move the light"), color = Color.White, modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(16.dp))
         }
 
         Column(
@@ -208,11 +209,11 @@ fun ReviewScreen(
                     val ok = withContext(Dispatchers.IO) {
                         runCatching { context.contentResolver.openOutputStream(photo, "wt")!!.use { out -> burst[i].inputStream().use { it.copyTo(out) } } }.isSuccess
                     }
-                    if (ok) frameWrites++ else Toast.makeText(context, "Couldn't switch frames", Toast.LENGTH_SHORT).show()
+                    if (ok) frameWrites++ else Toast.makeText(context, t("Couldn't switch frames"), Toast.LENGTH_SHORT).show()
                 }
             })
             if (recipe != Relight.OFF) {
-                Slider(value = strength, onValueChange = { strength = it }, modifier = Modifier.semantics { contentDescription = "Light strength" })
+                Slider(value = strength, onValueChange = { strength = it }, modifier = Modifier.semantics { contentDescription = t("Light strength") })
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 for (option in Relight.entries) {
@@ -223,12 +224,12 @@ fun ReviewScreen(
                             val b = base
                             if (b != null) puck = option.defaultPuck(maps?.face, aspect(b)).let { Offset(it.first, it.second) }
                         },
-                        label = { Text(option.label) },
+                        label = { Text(t(option.label)) },
                     )
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = onDone, modifier = Modifier.weight(1f)) { Text("Keep original") }
+                OutlinedButton(onClick = onDone, modifier = Modifier.weight(1f)) { Text(t("Keep original")) }
                 Button(
                     enabled = maps != null && !finishing,
                     modifier = Modifier.weight(1f),
@@ -244,12 +245,12 @@ fun ReviewScreen(
                             val copy = saveEditedCopy(app, photo, suffix(recipe, look), relighter::apply)
                             if (copy != null) EditRecipe.save(app, copy, made)
                             withContext(Dispatchers.Main) {
-                                Toast.makeText(app, if (copy != null) "Saved" else "Couldn't save the edited copy", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(app, t(if (copy != null) "Saved" else "Couldn't save the edited copy"), Toast.LENGTH_SHORT).show()
                             }
                         }
                         onDone()
                     },
-                ) { Text("Save") }
+                ) { Text(t("Save")) }
             }
         }
     }

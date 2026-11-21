@@ -53,9 +53,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import dev.phycam.core.ui.Lang
 import dev.phycam.core.ui.Prefs
+import dev.phycam.core.ui.t
 import kotlinx.coroutines.launch
-import androidx.compose.ui.platform.LocalLocale
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -79,7 +80,6 @@ fun OnboardingScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
     fun next() = scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
     var level by remember { mutableStateOf(prefs.getString(Prefs.COACH_MODE, null) ?: "FULL") }
     var voice by remember { mutableStateOf(prefs.getBoolean(Prefs.VOICE, true)) }
-    var language by remember { mutableStateOf(prefs.getString(Prefs.LANGUAGE, null) ?: "en") }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { next() }
 
     Column(modifier.fillMaxSize().background(Color(0xFF0A0A0A)).statusBarsPadding().navigationBarsPadding().padding(24.dp)) {
@@ -88,15 +88,15 @@ fun OnboardingScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
                 when (page) {
                     0 -> {
                         CoachLoop()
-                        Title("Better photos of people, coached live")
-                        Body("Point the camera at someone and PhyCam tells you, one step at a time, how to make the photo better.")
+                        Title(t("Better photos of people, coached live"))
+                        Body(t("Point the camera at someone and PhyCam tells you, one step at a time, how to make the photo better."))
                     }
                     1 -> {
-                        Title("The camera")
-                        Body("PhyCam needs the camera to see the scene and coach you. Photos and analysis stay on this phone.")
+                        Title(t("The camera"))
+                        Body(t("PhyCam needs the camera to see the scene and coach you. Photos and analysis stay on this phone."))
                     }
                     else -> {
-                        Title("How much coaching?")
+                        Title(t("How much coaching?"))
                         for ((name, label, about) in levels) {
                             val on = name == level
                             Column(
@@ -104,27 +104,25 @@ fun OnboardingScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
                                     .border(2.dp, if (on) Accent else Color.Transparent, RoundedCornerShape(14.dp))
                                     .selectable(on, role = Role.RadioButton) { level = name }.padding(14.dp),
                             ) {
-                                Text(label, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                Text(about, color = Color(0xFFBBBBBB), fontSize = 13.sp)
+                                Text(t(label), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                Text(t(about), color = Color(0xFFBBBBBB), fontSize = 13.sp)
                             }
                         }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Spoken tips", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            Text(t("Spoken tips"), color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
                             Switch(voice, { voice = it })
                         }
-                        // shortcut: Hindi is offered but not spoken yet; the cues follow in the Hindi pass.
-                        if (LocalLocale.current.platformLocale.language == "hi") {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("Language", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                                for ((code, label) in listOf("en" to "English", "hi" to "हिन्दी")) {
-                                    Text(
-                                        label,
-                                        color = if (code == language) Color.Black else Color.White,
-                                        modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(16.dp))
-                                            .background(if (code == language) Accent else Color(0xFF2A2A2A))
-                                            .clickable { language = code }.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    )
-                                }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(t("Language"), color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            for ((code, label) in listOf("en" to "English", "hi" to "हिन्दी")) {
+                                val on = (code == "hi") == Lang.hindi
+                                Text(
+                                    label,
+                                    color = if (on) Color.Black else Color.White,
+                                    modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(16.dp))
+                                        .background(if (on) Accent else Color(0xFF2A2A2A))
+                                        .clickable { Lang.set(context, code) }.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
                             }
                         }
                     }
@@ -140,13 +138,13 @@ fun OnboardingScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
                 when (pager.currentPage) {
                     1 -> if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) next() else launcher.launch(Manifest.permission.CAMERA)
                     2 -> {
-                        prefs.edit().putString(Prefs.COACH_MODE, level).putBoolean(Prefs.VOICE, voice).putString(Prefs.LANGUAGE, language)
+                        prefs.edit().putString(Prefs.COACH_MODE, level).putBoolean(Prefs.VOICE, voice)
                             .putBoolean(Prefs.ONBOARDED, true).apply()
                         onDone()
                     }
                     else -> next()
                 }
-            }) { Text(listOf("Next", "Allow camera", "Start")[pager.currentPage]) }
+            }) { Text(t(listOf("Next", "Allow camera", "Start")[pager.currentPage])) }
         }
     }
 }
@@ -169,7 +167,7 @@ private fun CoachLoop() {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(if (there) Good else Accent))
-            Text(if (there) "  Hold it" else "  Raise your arm a little", color = Color.White, fontSize = 13.sp)
+            Text("  " + t(if (there) "Hold it" else "Raise your arm a little"), color = Color.White, fontSize = 13.sp)
         }
         Canvas(Modifier.size(width = 120.dp, height = 160.dp)) {
             val ink = if (there) Good else Color.White

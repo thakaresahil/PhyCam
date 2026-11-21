@@ -78,6 +78,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.window.Popup
 import dev.phycam.core.poselib.PoseTemplate
+import dev.phycam.core.ui.t
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -100,7 +101,7 @@ private fun icon(pathData: String) = ImageVector.Builder(defaultWidth = 24.dp, d
 @Composable
 private fun RoundIcon(image: ImageVector, description: String, tint: Color = Color.White, background: Color = Color.White.copy(alpha = 0.12f), onClick: () -> Unit) {
     Box(
-        Modifier.size(40.dp).clip(CircleShape).background(background).clickable(onClick = onClick).semantics { contentDescription = description },
+        Modifier.size(40.dp).clip(CircleShape).background(background).clickable(onClick = onClick).semantics { contentDescription = t(description) },
         contentAlignment = Alignment.Center,
     ) { Icon(image, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp)) }
 }
@@ -126,13 +127,13 @@ internal fun TopBar(
             Row(
                 Modifier.clip(RoundedCornerShape(20.dp)).background(if (mode == CoachMode.FULL) Accent else Color.White.copy(alpha = 0.12f))
                     .clickable(onClick = onMode).padding(horizontal = 12.dp, vertical = 8.dp)
-                    .semantics { contentDescription = "${mode.label}, tap to change" },
+                    .semantics { contentDescription = t("${mode.label}, tap to change") },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 val ink = if (mode == CoachMode.FULL) Color.Black else Color.White.copy(alpha = if (mode == CoachMode.OFF) 0.5f else 1f)
                 Icon(Icons.Filled.Face, contentDescription = null, tint = ink, modifier = Modifier.size(18.dp))
-                Text(mode.short, color = ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(t(mode.short), color = ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
             }
             Spacer(Modifier.width(10.dp))
             RoundIcon(if (voiceOn) VolumeOn else VolumeOff, if (voiceOn) "Turn voice off" else "Turn voice on", onClick = onVoice)
@@ -173,15 +174,15 @@ internal fun StageDots(stages: Map<Stage, StageStatus>, intro: Boolean, onIntroS
                 }
                 // A 12 dp slot leaves the 5 dp gap between 7 dp dots, and a taller tap area.
                 Box(
-                    Modifier.size(width = 12.dp, height = 32.dp).clickable { tip = "$name: ${status.name.lowercase()}" }
-                        .semantics { contentDescription = "$name ${status.name.lowercase()}" },
+                    Modifier.size(width = 12.dp, height = 32.dp).clickable { tip = "${t(stageLabel(stage))}: ${t(status.name.lowercase())}" }
+                        .semantics { contentDescription = "${t(stageLabel(stage))} ${t(status.name.lowercase())}" },
                     contentAlignment = Alignment.Center,
                 ) { Box(Modifier.size(size).clip(CircleShape).background(color)) }
             }
         }
         tip?.let {
             Popup(alignment = Alignment.TopCenter, offset = IntOffset(0, with(LocalDensity.current) { 34.dp.roundToPx() })) {
-                Text(it, color = Color.White, fontSize = 12.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.75f)).clickable { tip = null }.padding(horizontal = 10.dp, vertical = 4.dp))
+                Text(t(it), color = Color.White, fontSize = 12.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.75f)).clickable { tip = null }.padding(horizontal = 10.dp, vertical = 4.dp))
             }
         }
     }
@@ -200,7 +201,7 @@ internal fun CuePill(score: Float?, cue: String?, modifier: Modifier = Modifier)
     ) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(if (cue == null) Good else Accent))
         if (score != null) Text("${(score * 100).toInt()}%", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        if (cue != null) Text(cue, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (cue != null) Text(t(cue), color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -264,14 +265,14 @@ internal fun Tray(
 ) {
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-            for (t in TrayTab.entries) {
+            for (each in TrayTab.entries) {
                 Text(
-                    t.name,
-                    color = if (t == tab) Accent else Color(0xFFAAAAAA),
+                    t(each.name),
+                    color = if (each == tab) Accent else Color(0xFFAAAAAA),
                     fontSize = 12.sp,
                     letterSpacing = 1.sp,
-                    fontWeight = if (t == tab) FontWeight.Bold else FontWeight.Normal,
-                    modifier = Modifier.clickable { onTab(t) }.padding(4.dp),
+                    fontWeight = if (each == tab) FontWeight.Bold else FontWeight.Normal,
+                    modifier = Modifier.clickable { onTab(each) }.padding(4.dp),
                 )
             }
         }
@@ -301,12 +302,12 @@ private fun TrayCard(label: String, selected: Boolean, onClick: () -> Unit, pict
         Modifier.size(width = 64.dp, height = 70.dp).clip(RoundedCornerShape(12.dp)).background(Card)
             .border(2.dp, if (selected) Accent else Color.Transparent, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick).padding(4.dp)
-            .semantics { contentDescription = label },
+            .semantics { contentDescription = t(label) },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceEvenly,
     ) {
         Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) { picture() }
-        Text(label, color = if (selected) Color.White else Color(0xFFCCCCCC), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(t(label), color = if (selected) Color.White else Color(0xFFCCCCCC), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -389,7 +390,7 @@ internal fun ShutterRow(
                 Modifier.size(74.dp).border(4.dp, Color.White, CircleShape).padding(7.dp).clip(CircleShape)
                     .background(if (enabled) Color.White else Color.Gray)
                     .clickable(enabled = enabled, onClick = onShutter)
-                    .semantics { contentDescription = "Take photo" },
+                    .semantics { contentDescription = t("Take photo") },
             )
         }
         RoundIcon(Icons.Filled.Refresh, if (front) "Switch to back camera" else "Switch to selfie camera", onClick = onFlip)
@@ -423,7 +424,7 @@ private fun LastPhoto(onOpen: () -> Unit) {
     Box(
         Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)).border(2.dp, Color.White, RoundedCornerShape(10.dp)).background(Card)
             .clickable(enabled = shot != null, onClick = onOpen)
-            .semantics { contentDescription = "Photos" },
+            .semantics { contentDescription = t("Photos") },
     ) {
         if (shot != null) Image(shot.second, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(46.dp))
     }
@@ -458,7 +459,7 @@ internal fun SettingsSheet(
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF141414)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Coaching", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(t("Coaching"), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             SettingRow("Coach") {
                 SingleChoiceSegmentedButtonRow {
                     CoachMode.entries.forEachIndexed { i, m ->
@@ -466,12 +467,12 @@ internal fun SettingsSheet(
                             selected = m == mode,
                             onClick = { onMode(m) },
                             shape = SegmentedButtonDefaults.itemShape(i, CoachMode.entries.size),
-                        ) { Text(m.short, fontSize = 12.sp) }
+                        ) { Text(t(m.short), fontSize = 12.sp) }
                     }
                 }
             }
             for (stage in switchableStages) {
-                SettingRow("  ${stageLabel(stage)}") { Switch(stage in stagesOn, { onStage(stage, it) }, enabled = mode != CoachMode.OFF) }
+                SettingRow("  ${t(stageLabel(stage))}") { Switch(stage in stagesOn, { onStage(stage, it) }, enabled = mode != CoachMode.OFF) }
             }
             SettingRow("Capture mode") {
                 SingleChoiceSegmentedButtonRow {
@@ -480,24 +481,22 @@ internal fun SettingsSheet(
                             selected = m == captureMode,
                             onClick = { onCaptureMode(m) },
                             shape = SegmentedButtonDefaults.itemShape(i, CaptureMode.entries.size),
-                        ) { Text(m.label, fontSize = 12.sp) }
+                        ) { Text(t(m.label), fontSize = 12.sp) }
                     }
                 }
             }
             SettingRow("Voice cues") { Switch(voiceOn, onVoice) }
-            if (language != null) {
-                SettingRow("Language") {
-                    SingleChoiceSegmentedButtonRow {
-                        listOf("en" to "English", "hi" to "हिन्दी").forEachIndexed { i, (code, label) ->
-                            SegmentedButton(selected = code == language, onClick = { onLanguage(code) }, shape = SegmentedButtonDefaults.itemShape(i, 2)) { Text(label, fontSize = 12.sp) }
-                        }
+            SettingRow("Language") {
+                SingleChoiceSegmentedButtonRow {
+                    listOf("en" to "English", "hi" to "हिन्दी").forEachIndexed { i, (code, label) ->
+                        SegmentedButton(selected = code == language, onClick = { onLanguage(code) }, shape = SegmentedButtonDefaults.itemShape(i, 2)) { Text(label, fontSize = 12.sp) }
                     }
                 }
             }
             SettingRow("Grid") { Switch(grid, onGrid) }
             SettingRow("Auto-capture when matched") { Switch(autoCapture, onAutoCapture) }
             SettingRow("Replay intro") {
-                Text("Show", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable(onClick = onReplayIntro).padding(8.dp))
+                Text(t("Show"), color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable(onClick = onReplayIntro).padding(8.dp))
             }
             if (perf != null) SettingRow("Performance readout (debug)") { Switch(perf, onPerf) }
             if (recording != null) {
@@ -530,7 +529,7 @@ private fun stageLabel(stage: Stage) = when (stage) {
 @Composable
 private fun SettingRow(label: String, control: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = Color(0xFFEEEEEE), fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Text(t(label), color = Color(0xFFEEEEEE), fontSize = 14.sp, modifier = Modifier.weight(1f))
         control()
     }
 }
