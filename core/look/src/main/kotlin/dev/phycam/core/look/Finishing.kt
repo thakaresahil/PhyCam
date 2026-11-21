@@ -4,15 +4,15 @@ import java.util.stream.IntStream
 import kotlin.math.exp
 
 /**
- * Per-region finishing for a saved photo: skin gets a light edge-preserving denoise and no sharpening,
- * the background a stronger denoise plus a fine unsharp mask, and sky a curve that keeps cloud detail.
+ * Per-region finishing for a saved photo: skin gets a slightly stronger edge-preserving denoise and no sharpening,
+ * the background a light one plus a fine unsharp mask, and sky a curve that keeps cloud detail.
  * [skin] and [sky] are upright masks; the planes are turned [rotation] degrees from upright.
  */
 object Finishing {
     fun apply(p: Planes, skin: PersonMask?, sky: PersonMask?, rotation: Int) {
         val w = p.width
         val h = p.height
-        // Masks resampled once onto a quarter-size grid in the planes' own orientation, read nearest.
+        // Masks resampled once onto a quarter-size grid in the planes' own orientation, read bilinear so they never step.
         val gw = (w + 3) / 4
         val gh = (h + 3) / 4
         fun grid(m: PersonMask?): FloatArray? = m?.let {
@@ -29,7 +29,7 @@ object Finishing {
         }
         val skinGrid = grid(skin)
         val skyGrid = grid(sky)
-        fun mask(g: FloatArray?, x: Int, y: Int) = g?.get((y shr 2) * gw + (x shr 2)) ?: 0f
+        fun mask(g: FloatArray?, x: Int, y: Int) = if (g == null) 0f else sampleGrid(g, gw, gh, (x + 0.5f) / (gw * 4), (y + 0.5f) / (gh * 4))
         val tmp = FloatArray(w * h)
 
         // Bilateral denoise, run as a row pass then a column pass (an approximation that is 7× cheaper).
@@ -103,8 +103,9 @@ object Finishing {
 
     private const val RADIUS = 3
     private const val SPATIAL_SIGMA = 3f
-    const val SKIN_RANGE = 0.06f
-    const val BACKGROUND_RANGE = 0.1f
+    const val SKIN_RANGE = 0.04f
+    // Only the noise the merge left: wider ranges flatten texture into blotches.
+    const val BACKGROUND_RANGE = 0.03f
     private const val LUT_SIZE = 512
     private const val LUT_SCALE = 512f
     private const val SHARP_AMOUNT = 0.4f

@@ -43,7 +43,25 @@ class FusionTest {
         // Full-size refinement reads every 4th pixel, so on soft, noisy texture it lands within a pixel.
         assertThat(a.dx[mid]).isIn(6..8)
         assertThat(a.dy[mid]).isIn(-6..-4)
-        assertThat(a.weight[mid]).isGreaterThan(0.3f)
+        assertThat(a.weightAt(w / 2, h / 2)).isGreaterThan(0.3f)
+    }
+
+    @Test
+    fun `a thin line on a flat wall stays single in a still burst`() {
+        // Mostly flat tiles used to drift on noise and lay the line down twice.
+        fun wall(seed: Int): YuvFrame {
+            val random = Random(seed)
+            val y = ByteArray(w * h) { i -> ((if (i % w in 120..122) 160f else 100f) + (random.nextFloat() - 0.5f) * 12f).toInt().toByte() }
+            val c = ByteArray(((w + 1) / 2) * ((h + 1) / 2)) { 128.toByte() }
+            return YuvFrame(w, h, y, c, c.copyOf())
+        }
+        val frames = (0 until 6).map { wall(20 + it) }
+        val merged = Fusion.merge(frames, 0, frames.map { Fusion.align(frames[0], it) })
+
+        for (row in 20 until h - 20 step 10) {
+            assertThat(merged.y[row * w + 121] * 255).isGreaterThan(145f)
+            for (x in listOf(116, 118, 124, 126)) assertThat(merged.y[row * w + x] * 255).isLessThan(110f)
+        }
     }
 
     @Test

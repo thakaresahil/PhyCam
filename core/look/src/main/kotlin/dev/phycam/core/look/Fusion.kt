@@ -71,8 +71,8 @@ class Planes(val width: Int, val height: Int, val y: FloatArray, val u: FloatArr
 }
 
 /**
- * Burst merge: align each frame to the sharpest one tile by tile, then average, with each tile weighted
- * by exp(−d² / σ²) from its aligned difference d, so parts that moved keep the base frame.
+ * Burst merge: align each frame to the sharpest one tile by tile, then average, with each pixel weighted
+ * by exp(−d² / σ²) from its aligned difference d at quarter size, so parts that moved or slipped keep the base frame.
  */
 object Fusion {
     /** A frame's luma at quarter and sixteenth size, for choosing the base and aligning. */
@@ -114,12 +114,16 @@ object Fusion {
         return if (n == 0) 0f else (sq / n - (sum / n) * (sum / n)).toFloat()
     }
 
-    /** Per-tile offset and weight of [frame] against [base]. */
-    class Alignment(val tilesX: Int, val tilesY: Int, val dx: IntArray, val dy: IntArray, val weight: FloatArray)
+    /** Per-tile offset of [frame] against [base], and a per-pixel weight at quarter size ([w4] × [h4]). */
+    class Alignment(val tilesX: Int, val tilesY: Int, val dx: IntArray, val dy: IntArray, val w4: Int, val h4: Int, val weight: FloatArray) {
+        /** Weight at full-size pixel ([x], [y]), bilinear so it never steps at tile or cell edges. */
+        fun weightAt(x: Int, y: Int): Float = sampleGrid(weight, w4, h4, (x + 0.5f) / (w4 * 4), (y + 0.5f) / (h4 * 4))
+    }
 
     /**
-     * Aligns [frame] to [base]: [TILE] px tiles, searched ±16 px at quarter size through a 1/16 level,
-     * then refined ±2 px at full size. Tile weight = exp(−d² / σ²), σ from the frame's typical tile difference.
+     * Aligns [frame] to [base]: one whole-frame shift found at 1/16 size, then [TILE] px tiles searched ±12 px
+     * around it at quarter size and refined ±2 px at full size. Pixel weight = exp(−d² / σ²) from the aligned
+     * quarter-size difference d, σ from its median (most of a frame is still).
      */
     fun align(base: YuvFrame, frame: YuvFrame): Alignment = align(base, Pyramid(base), frame, Pyramid(frame))
 
@@ -131,25 +135,32 @@ object Fusion {
         val n = tilesX * tilesY
         val dx = IntArray(n)
         val dy = IntArray(n)
-        val diff = FloatArray(n)
+        // Tiles searched freely drift tens of pixels on flat areas, so each starts from the whole-frame shift.
+        val global = search(0, 0, 4) { ox, oy -> sad(bs, fs, w16, h16, 0, 0, maxOf(w16, h16), ox, oy) }
         IntStream.range(0, n).parallel().forEach { t ->
             val tx = t % tilesX
             val ty = t / tilesX
-            val sx = tx * TILE / 16; val sy = ty * TILE / 16
-            var best = search(0, 0, 4) { ox, oy -> sad(bs, fs, w16, h16, sx, sy, TILE / 16, ox, oy) }
             val qx = tx * TILE / 4; val qy = ty * TILE / 4
-            best = search(unpackX(best) * 4, unpackY(best) * 4, 2) { ox, oy -> sad(bq, fq, w4, h4, qx, qy, TILE / 4, ox, oy) }
+            val best = search(unpackX(global) * 4, unpackY(global) * 4, 3) { ox, oy -> sad(bq, fq, w4, h4, qx, qy, TILE / 4, ox, oy) }
             val full = search(unpackX(best) * 4, unpackY(best) * 4, 2) { ox, oy ->
                 sad(base.y, frame.y, base.width, base.height, tx * TILE, ty * TILE, TILE, ox, oy, FULL_STEP)
             }
             dx[t] = unpackX(full)
             dy[t] = unpackY(full)
-            diff[t] = sad(base.y, frame.y, base.width, base.height, tx * TILE, ty * TILE, TILE, dx[t], dy[t], FULL_STEP) / 255f
         }
-        // Most tiles are still, so the median difference is the noise level.
-        val sigma = maxOf(diff.sorted()[n / 2] * SIGMA_SCALE, MIN_SIGMA)
-        val weight = FloatArray(n) { exp(-(diff[it] * diff[it]) / (sigma * sigma)) }
-        return Alignment(tilesX, tilesY, dx, dy, weight)
+        // Per pixel, not per tile: an edge that slipped is a few pixels of a tile, lost in a tile-wide average.
+        val diff = FloatArray(w4 * h4)
+        IntStream.range(0, h4).parallel().forEach { qy ->
+            val trow = minOf(qy * 4 / TILE, tilesY - 1) * tilesX
+            for (qx in 0 until w4) {
+                val t = trow + minOf(qx * 4 / TILE, tilesX - 1)
+                val moved = sampleGrid(fq, w4, h4, (qx + 0.5f + dx[t] / 4f) / w4, (qy + 0.5f + dy[t] / 4f) / h4)
+                diff[qy * w4 + qx] = abs(bq[qy * w4 + qx] - moved) / 255f
+            }
+        }
+        val sigma = maxOf(FloatArray((diff.size + 15) / 16) { diff[it * 16] }.sorted()[diff.size / 32] * SIGMA_SCALE, MIN_SIGMA)
+        val weight = FloatArray(diff.size) { exp(-(diff[it] * diff[it]) / (sigma * sigma)) }
+        return Alignment(tilesX, tilesY, dx, dy, w4, h4, weight)
     }
 
     /** Merges [frames] onto frames[[base]] using [alignments] (one per frame; the base's is ignored). */
@@ -164,23 +175,18 @@ object Fusion {
         val vs = Array(others.size) { frames[others[it]].v }
         val dxs = Array(others.size) { alignments[others[it]]!!.dx }
         val dys = Array(others.size) { alignments[others[it]]!!.dy }
-        // Weights on an 8 px grid: smooth enough, and far cheaper than per pixel.
-        val gw = (w + 7) / 8
-        val gh = (h + 7) / 8
-        val grids = Array(others.size) { k -> val a = alignments[others[k]]!!; FloatArray(gw * gh) { i -> tileWeight(a, (i % gw) * 8 + 4, (i / gw) * 8 + 4) } }
+        val als = Array(others.size) { alignments[others[it]]!! }
         val n = others.size
         val tilesX = (w + TILE - 1) / TILE
         val y = FloatArray(w * h)
         IntStream.range(0, h).parallel().forEach { row ->
             val trow = (row / TILE) * tilesX
-            val grow = (row / 8) * gw
             for (x in 0 until w) {
                 var sum = (b.y[row * w + x].toInt() and 0xFF).toFloat()
                 var total = 1f
                 val t = trow + (x shr TILE_SHIFT)
-                val g = grow + (x shr 3)
                 for (k in 0 until n) {
-                    val wt = grids[k][g]
+                    val wt = als[k].weightAt(x, row)
                     if (wt < 1e-3f) continue
                     var sx = x + dxs[k][t]
                     if (sx < 0) sx = 0 else if (sx >= w) sx = w - 1
@@ -197,8 +203,8 @@ object Fusion {
         val u = FloatArray(cw * ch)
         val v = FloatArray(cw * ch)
         IntStream.range(0, ch).parallel().forEach { row ->
-            val trow = (minOf(row * 2, h - 1) / TILE) * tilesX
-            val grow = (minOf(row * 2, h - 1) / 8) * gw
+            val fy = minOf(row * 2, h - 1)
+            val trow = (fy / TILE) * tilesX
             for (x in 0 until cw) {
                 val c = row * cw + x
                 var su = (b.u[c].toInt() and 0xFF).toFloat()
@@ -206,9 +212,8 @@ object Fusion {
                 var total = 1f
                 val fx = minOf(x * 2, w - 1)
                 val t = trow + (fx shr TILE_SHIFT)
-                val g = grow + (fx shr 3)
                 for (k in 0 until n) {
-                    val wt = grids[k][g]
+                    val wt = als[k].weightAt(fx, fy)
                     if (wt < 1e-3f) continue
                     val sx = (x + dxs[k][t] / 2).coerceIn(0, cw - 1)
                     val sy = (row + dys[k][t] / 2).coerceIn(0, ch - 1)
@@ -266,29 +271,15 @@ object Fusion {
         return c + SHADOW_LIFT * c * d * d * d
     }
 
-    private fun tileWeight(a: Alignment, x: Int, y: Int): Float {
-        // Bilinear between tile centres, so weights fade rather than jump at tile edges.
-        val gx = ((x + 0.5f) / TILE - 0.5f).coerceIn(0f, a.tilesX - 1f)
-        val gy = ((y + 0.5f) / TILE - 0.5f).coerceIn(0f, a.tilesY - 1f)
-        val x0 = gx.toInt(); val y0 = gy.toInt()
-        val x1 = minOf(x0 + 1, a.tilesX - 1); val y1 = minOf(y0 + 1, a.tilesY - 1)
-        val fx = gx - x0; val fy = gy - y0
-        val top = a.weight[y0 * a.tilesX + x0] * (1 - fx) + a.weight[y0 * a.tilesX + x1] * fx
-        val bottom = a.weight[y1 * a.tilesX + x0] * (1 - fx) + a.weight[y1 * a.tilesX + x1] * fx
-        // Never more than the pixel's own tile allows, so a moved tile cannot leak into its neighbours.
-        val own = a.weight[minOf(y / TILE, a.tilesY - 1) * a.tilesX + minOf(x / TILE, a.tilesX - 1)]
-        return minOf(top + (bottom - top) * fy, own)
-    }
-
     /** Best offset (packed) around ([cx], [cy]) within ±[radius] by the tile difference [diff]. */
     private inline fun search(cx: Int, cy: Int, radius: Int, diff: (Int, Int) -> Float): Int {
         var best = Float.MAX_VALUE
         var bx = cx
         var by = cy
         for (oy in cy - radius..cy + radius) for (ox in cx - radius..cx + radius) {
-            val d = diff(ox, oy)
-            // Ties go to the smaller move, so flat areas do not drift.
-            if (d < best - 1e-6f || (abs(d - best) <= 1e-6f && abs(ox) + abs(oy) < abs(bx) + abs(by))) {
+            // Each step from the centre must earn its keep, so flat areas, where noise decides, do not drift.
+            val d = diff(ox, oy) * (1 + MOVE_COST * (abs(ox - cx) + abs(oy - cy)))
+            if (d < best) {
                 best = d; bx = ox; by = oy
             }
         }
@@ -333,8 +324,9 @@ object Fusion {
 
     const val TILE = 64
     private const val TILE_SHIFT = 6
-    private const val FULL_STEP = 4
-    private const val SIGMA_SCALE = 1.5f
+    private const val FULL_STEP = 2
+    private const val MOVE_COST = 0.01f
+    private const val SIGMA_SCALE = 4.5f
     private const val MIN_SIGMA = 0.004f
     private const val SHOULDER = 0.8f
     private const val SHADOW_LIFT = 0.15f
