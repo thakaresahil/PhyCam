@@ -10,18 +10,27 @@ import com.google.mediapipe.tasks.vision.imagesegmenter.ImageSegmenter
 import dev.phycam.core.look.Mattes
 import dev.phycam.core.look.PersonMask
 import java.nio.ByteOrder
+import java.util.concurrent.Semaphore
 
 /** Hair, face skin, body skin, clothes and person mattes for a still photo (MediaPipe selfie multi-class). */
 class MultiClassSegmenter(context: Context) : AutoCloseable {
-    private val segmenter = ImageSegmenter.createFromOptions(
-        context,
-        ImageSegmenter.ImageSegmenterOptions.builder()
-            .setBaseOptions(BaseOptions.builder().setModelAssetPath(MODEL).build())
-            .setRunningMode(RunningMode.IMAGE)
-            .setOutputConfidenceMasks(true)
-            .setOutputCategoryMask(false)
-            .build(),
-    )
+    // Fusion's skin step and the review both open one right after a shot; two at once crashed natively on the vivo.
+    init { busy.acquire() }
+
+    private val segmenter = try {
+        ImageSegmenter.createFromOptions(
+            context,
+            ImageSegmenter.ImageSegmenterOptions.builder()
+                .setBaseOptions(BaseOptions.builder().setModelAssetPath(MODEL).build())
+                .setRunningMode(RunningMode.IMAGE)
+                .setOutputConfidenceMasks(true)
+                .setOutputCategoryMask(false)
+                .build(),
+        )
+    } catch (e: Throwable) {
+        busy.release()
+        throw e
+    }
 
     /** Mattes for [photo], run on a copy at most [side] pixels on its long side. */
     fun mattes(photo: Bitmap, side: Int = 512): Mattes {
@@ -40,9 +49,12 @@ class MultiClassSegmenter(context: Context) : AutoCloseable {
         return Mattes(person = person, hair = mask(1), faceSkin = mask(3), bodySkin = mask(2), clothes = mask(4))
     }
 
-    override fun close() = segmenter.close()
+    override fun close() {
+        try { segmenter.close() } finally { busy.release() }
+    }
 
     private companion object {
+        val busy = Semaphore(1)
         const val MODEL = "selfie_multiclass_256x256.tflite"
         const val FLOOR = 0.085f
     }
