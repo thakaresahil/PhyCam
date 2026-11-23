@@ -8,6 +8,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -19,20 +20,32 @@ import dev.phycam.core.coach.edgeCuts
 import dev.phycam.core.coach.placeGhost
 import dev.phycam.core.model.BodyPart
 import dev.phycam.core.model.BodyPart.LEFT_ANKLE
+import dev.phycam.core.model.BodyPart.LEFT_EAR
 import dev.phycam.core.model.BodyPart.LEFT_ELBOW
+import dev.phycam.core.model.BodyPart.LEFT_FOOT_INDEX
+import dev.phycam.core.model.BodyPart.LEFT_HEEL
 import dev.phycam.core.model.BodyPart.LEFT_HIP
+import dev.phycam.core.model.BodyPart.LEFT_INDEX
 import dev.phycam.core.model.BodyPart.LEFT_KNEE
+import dev.phycam.core.model.BodyPart.LEFT_PINKY
 import dev.phycam.core.model.BodyPart.LEFT_SHOULDER
 import dev.phycam.core.model.BodyPart.LEFT_WRIST
+import dev.phycam.core.model.BodyPart.NOSE
 import dev.phycam.core.model.BodyPart.RIGHT_ANKLE
+import dev.phycam.core.model.BodyPart.RIGHT_EAR
 import dev.phycam.core.model.BodyPart.RIGHT_ELBOW
+import dev.phycam.core.model.BodyPart.RIGHT_FOOT_INDEX
+import dev.phycam.core.model.BodyPart.RIGHT_HEEL
 import dev.phycam.core.model.BodyPart.RIGHT_HIP
+import dev.phycam.core.model.BodyPart.RIGHT_INDEX
 import dev.phycam.core.model.BodyPart.RIGHT_KNEE
+import dev.phycam.core.model.BodyPart.RIGHT_PINKY
 import dev.phycam.core.model.BodyPart.RIGHT_SHOULDER
 import dev.phycam.core.model.BodyPart.RIGHT_WRIST
 import dev.phycam.core.model.Landmark
 import dev.phycam.core.model.SensorState
 import dev.phycam.core.perception.PoseDetection
+import kotlin.math.hypot
 import kotlin.math.min
 
 private val levelRule = LevelRule()
@@ -42,6 +55,9 @@ private val Cut = Color(0xFFE53935)
 private val GridLine = Color.White.copy(alpha = 0.3f)
 private val GhostBone = Color.White.copy(alpha = 0.55f)
 
+private val Outline = Color.Black.copy(alpha = 0.45f)
+private val Joint = Color.White
+
 private val bones = listOf(
     LEFT_SHOULDER to RIGHT_SHOULDER, LEFT_HIP to RIGHT_HIP,
     LEFT_SHOULDER to LEFT_HIP, RIGHT_SHOULDER to RIGHT_HIP,
@@ -49,6 +65,16 @@ private val bones = listOf(
     RIGHT_SHOULDER to RIGHT_ELBOW, RIGHT_ELBOW to RIGHT_WRIST,
     LEFT_HIP to LEFT_KNEE, LEFT_KNEE to LEFT_ANKLE,
     RIGHT_HIP to RIGHT_KNEE, RIGHT_KNEE to RIGHT_ANKLE,
+    LEFT_ANKLE to LEFT_HEEL, LEFT_HEEL to LEFT_FOOT_INDEX, LEFT_ANKLE to LEFT_FOOT_INDEX,
+    RIGHT_ANKLE to RIGHT_HEEL, RIGHT_HEEL to RIGHT_FOOT_INDEX, RIGHT_ANKLE to RIGHT_FOOT_INDEX,
+)
+
+/** Wrist to the knuckles between index and pinky: a short stub reads as a hand. */
+private val hands = listOf(Triple(LEFT_WRIST, LEFT_INDEX, LEFT_PINKY), Triple(RIGHT_WRIST, RIGHT_INDEX, RIGHT_PINKY))
+
+private val joints = listOf(
+    LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_ELBOW, RIGHT_ELBOW, LEFT_WRIST, RIGHT_WRIST,
+    LEFT_HIP, RIGHT_HIP, LEFT_KNEE, RIGHT_KNEE, LEFT_ANKLE, RIGHT_ANKLE,
 )
 
 /**
@@ -86,7 +112,7 @@ internal fun Overlay(
         if (!showGuides) return@Canvas
         val pose = detection?.pose?.landmarks
         val ghost = propGhost ?: pose?.let { p -> target?.let { placeGhost(it, p, aspect) } }
-        if (ghost != null) drawSkeleton(ghost, f, GhostBone, 10.dp.toPx())
+        if (ghost != null) drawSkeleton(ghost, f, GhostBone, 6.dp.toPx(), outlined = false)
         if (pose != null) {
             if (showBody) drawSkeleton(pose, f, Bone, 4.dp.toPx())
             drawEdgeCuts(pose, f, mirrored)
@@ -129,14 +155,44 @@ private fun DrawScope.drawEdgeCuts(pose: List<Landmark>, f: Frame, mirrored: Boo
     }
 }
 
-private fun DrawScope.drawSkeleton(pose: List<Landmark>, f: Frame, color: Color, width: Float) {
+/**
+ * Stick figure with a head, hands and feet. The live body gets a dark outline and joint dots so it
+ * stays readable on bright and busy backgrounds; the ghost stays a soft flat shape.
+ */
+private fun DrawScope.drawSkeleton(pose: List<Landmark>, f: Frame, color: Color, width: Float, outlined: Boolean = true) {
     fun point(part: BodyPart) = f.point(pose[part.ordinal])
     fun visible(part: BodyPart) = pose[part.ordinal].visibility > MIN_VISIBILITY
 
+    val segments = bones.filter { (a, b) -> visible(a) && visible(b) }.map { (a, b) -> point(a) to point(b) }.toMutableList()
+    for ((wrist, index, pinky) in hands) {
+        if (visible(wrist) && visible(index) && visible(pinky)) segments += point(wrist) to (point(index) + point(pinky)) / 2f
+    }
+    // Head: a ring around the ears (or nose when side-on), joined to the shoulders by a neck.
+    var head: Pair<Offset, Float>? = null
+    if (visible(LEFT_SHOULDER) && visible(RIGHT_SHOULDER) && visible(NOSE)) {
+        val ears = listOf(LEFT_EAR, RIGHT_EAR).filter(::visible).map(::point)
+        val shoulders = (point(LEFT_SHOULDER) + point(RIGHT_SHOULDER)) / 2f
+        val nose = point(NOSE)
+        val centre = if (ears.size == 2) (ears[0] + ears[1]) / 2f else nose
+        val span = if (ears.size == 2) (ears[0] - ears[1]).getDistance() else 0f
+        val radius = maxOf(span * 0.75f, (shoulders - centre).getDistance() * 0.4f)
+        head = centre to radius
+        val toShoulders = shoulders - centre
+        val length = hypot(toShoulders.x, toShoulders.y)
+        if (length > radius) segments += (centre + toShoulders * (radius / length)) to shoulders
+    }
+    val dots = if (outlined) joints.filter(::visible).map(::point) else emptyList()
+
     // Keep limbs that run past the photo's edge out of the black bars.
     clipRect(f.left, f.top, f.left + f.width, f.top + f.height) {
-        for ((a, b) in bones) {
-            if (visible(a) && visible(b)) drawLine(color, point(a), point(b), strokeWidth = width, cap = StrokeCap.Round)
+        val passes = if (outlined) listOf(Outline to width + 3.dp.toPx(), color to width) else listOf(color to width)
+        for ((paint, w) in passes) {
+            for ((a, b) in segments) drawLine(paint, a, b, strokeWidth = w, cap = StrokeCap.Round)
+            head?.let { (c, r) -> drawCircle(paint, r, c, style = Stroke(w)) }
+        }
+        for (d in dots) {
+            drawCircle(Outline, width * 0.9f + 1.5.dp.toPx(), d)
+            drawCircle(Joint, width * 0.9f, d)
         }
     }
 }
