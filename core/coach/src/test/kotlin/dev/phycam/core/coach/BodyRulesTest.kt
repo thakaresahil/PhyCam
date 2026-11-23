@@ -49,6 +49,12 @@ class BodyRulesTest {
     }
 
     @Test
+    fun `a knee bent toward the lens counts as softened`() {
+        val towardLens = LOCKED + (RIGHT_KNEE to Landmark(0.45f, 0.76f, z = -0.08f))
+        assertThat(failing(pose(towardLens))).doesNotContain("body.knees.locked")
+    }
+
+    @Test
     fun `a far-off template keeps the general rules quiet`() {
         val target = pose(SQUARE).map { it.copy(x = 1 - it.x, y = it.y * 0.3f) }
         val input = CoachInput(pose(SQUARE + LOCKED), 480, 640, Sensors.level, null, target, setOf(Stage.BODY), 0)

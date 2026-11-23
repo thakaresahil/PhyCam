@@ -42,7 +42,7 @@ class PoseDetector(context: Context) : AutoCloseable {
 
     private companion object {
         const val TAG = "PoseDetector"
-        const val MODEL = "pose_landmarker_lite.task"
+        const val MODEL = "pose_landmarker_full.task"
 
         fun create(context: Context, delegate: Delegate): PoseLandmarker =
             PoseLandmarker.createFromOptions(

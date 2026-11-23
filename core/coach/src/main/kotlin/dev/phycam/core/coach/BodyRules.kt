@@ -23,6 +23,7 @@ import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.sqrt
 
 /**
  * A pose in frame-height units (x scaled by width / height) so angles and lengths are true to the
@@ -44,14 +45,17 @@ internal class Body(private val pose: List<Landmark>, private val aspect: Float)
         hypot(midX(LEFT_SHOULDER, RIGHT_SHOULDER) - midX(LEFT_HIP, RIGHT_HIP), midY(LEFT_SHOULDER, RIGHT_SHOULDER) - midY(LEFT_HIP, RIGHT_HIP))
             .takeIf { it > 0f }
 
-    /** Angle at [b] between [a] and [c], 0 to 180 degrees; null when any of them is not seen. */
+    /**
+     * Angle at [b] between [a] and [c], 0 to 180 degrees; null when any of them is not seen. Uses the
+     * model's depth (same scale as x), so a knee or elbow bent toward the lens still reads as bent.
+     */
     fun angle(a: BodyPart, b: BodyPart, c: BodyPart): Float? {
         if (!seen(a, b, c)) return null
-        val (ux, uy) = x(a) - x(b) to y(a) - y(b)
-        val (vx, vy) = x(c) - x(b) to y(c) - y(b)
-        val lengths = hypot(ux, uy) * hypot(vx, vy)
+        val u = floatArrayOf(x(a) - x(b), y(a) - y(b), (z(a) - z(b)) * aspect)
+        val v = floatArrayOf(x(c) - x(b), y(c) - y(b), (z(c) - z(b)) * aspect)
+        val lengths = sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]) * sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
         if (lengths == 0f) return 180f
-        return Math.toDegrees(acos(((ux * vx + uy * vy) / lengths).coerceIn(-1f, 1f)).toDouble()).toFloat()
+        return Math.toDegrees(acos(((u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / lengths).coerceIn(-1f, 1f)).toDouble()).toFloat()
     }
 
     /** Distance from [p] to the segment [a]–[b]. */
@@ -78,9 +82,11 @@ private fun Body.eitherArm(test: Body.(BodyPart, BodyPart, BodyPart, BodyPart) -
 
 /** The general posing checks, feet up; the first that fails is the one to fix. */
 internal val BODY_CHECKS = listOf(
-    BodyCheck("body.feet.parallel", "Step one foot forward", 0.3f) {
-        if (!seen(LEFT_ANKLE, RIGHT_ANKLE)) null
-        else abs(y(LEFT_ANKLE) - y(RIGHT_ANKLE)) < FEET_ROW && abs(z(LEFT_ANKLE) - z(RIGHT_ANKLE)) < FEET_Z
+    BodyCheck("body.feet.parallel", "Slide one foot slightly forward", 0.3f) {
+        // A natural stagger moves the front ankle only a few percent of the frame down, so judge it against the torso.
+        val torso = torso
+        if (!seen(LEFT_ANKLE, RIGHT_ANKLE) || torso == null) null
+        else abs(y(LEFT_ANKLE) - y(RIGHT_ANKLE)) < FEET_ROW * torso && abs(z(LEFT_ANKLE) - z(RIGHT_ANKLE)) < FEET_Z
     },
     BodyCheck("body.knees.locked", "Soften one knee", 0.5f) {
         val l = angle(LEFT_HIP, LEFT_KNEE, LEFT_ANKLE)
@@ -174,7 +180,7 @@ fun bodyPassRate(pose: List<Landmark>, aspect: Float): Float? {
 }
 
 private const val TEMPLATE_FIRST = 0.8f
-private const val FEET_ROW = 0.03f
+private const val FEET_ROW = 0.06f
 private const val FEET_Z = 0.05f
 private const val LOCKED_KNEE = 172f
 private const val STRAIGHT_KNEE = 170f
