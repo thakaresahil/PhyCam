@@ -3,10 +3,13 @@ package dev.phycam.feature.viewfinder
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -17,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import dev.phycam.core.coach.LevelRule
 import dev.phycam.core.coach.Edge
 import dev.phycam.core.coach.edgeCuts
+import dev.phycam.core.coach.maskOutline
 import dev.phycam.core.coach.placeGhost
 import dev.phycam.core.model.BodyPart
 import dev.phycam.core.model.BodyPart.LEFT_ANKLE
@@ -56,6 +60,8 @@ private val GridLine = Color.White.copy(alpha = 0.3f)
 private val GhostBone = Color.White.copy(alpha = 0.55f)
 
 private val Outline = Color.Black.copy(alpha = 0.45f)
+private val InnerBone = Bone.copy(alpha = 0.7f)
+private val Glow = Bone.copy(alpha = 0.3f)
 private val Joint = Color.White
 
 private val bones = listOf(
@@ -99,6 +105,10 @@ internal fun Overlay(
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(isLevel, showGuides) { if (isLevel && showGuides) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
 
+    val outline = remember(detection) {
+        detection?.mask?.takeIf { detection.pose != null }?.let { maskOutline(it, detection.maskWidth, detection.maskHeight) }
+    }
+
     Canvas(modifier) {
         val f = Frame(this, aspect, mirrored)
         if (showGrid) {
@@ -114,7 +124,12 @@ internal fun Overlay(
         val ghost = propGhost ?: pose?.let { p -> target?.let { placeGhost(it, p, aspect) } }
         if (ghost != null) drawSkeleton(ghost, f, GhostBone, 6.dp.toPx(), outlined = false)
         if (pose != null) {
-            if (showBody) drawSkeleton(pose, f, Bone, 4.dp.toPx())
+            if (showBody && outline != null) {
+                drawOutline(outline, f)
+                drawSkeleton(pose, f, InnerBone, 2.dp.toPx())
+            } else if (showBody) {
+                drawSkeleton(pose, f, Bone, 4.dp.toPx())
+            }
             drawEdgeCuts(pose, f, mirrored)
         }
         if (sensors.isUpright) drawLevel(sensors.rollDegrees, isLevel)
@@ -154,6 +169,22 @@ private fun DrawScope.drawEdgeCuts(pose: List<Landmark>, f: Frame, mirrored: Boo
         drawLine(Cut, a, b, strokeWidth = 6.dp.toPx(), cap = StrokeCap.Round)
     }
 }
+
+/** The subject's silhouette edge: a soft glow under a crisp line, drawn as one path each. */
+private fun DrawScope.drawOutline(segments: FloatArray, f: Frame) {
+    val path = Path()
+    for (k in segments.indices step 4) {
+        path.moveTo(f.point(segments[k], segments[k + 1]))
+        path.lineTo(f.point(segments[k + 2], segments[k + 3]))
+    }
+    clipRect(f.left, f.top, f.left + f.width, f.top + f.height) {
+        drawPath(path, Glow, style = Stroke(8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(path, Bone, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+private fun Path.moveTo(o: Offset) = moveTo(o.x, o.y)
+private fun Path.lineTo(o: Offset) = lineTo(o.x, o.y)
 
 /**
  * Stick figure with a head, hands and feet. The live body gets a dark outline and joint dots so it
