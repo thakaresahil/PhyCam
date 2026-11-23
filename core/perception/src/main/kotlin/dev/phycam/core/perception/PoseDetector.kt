@@ -52,12 +52,17 @@ class PoseDetector(context: Context) : AutoCloseable {
             ?: return PoseDetection(pose, upright.width, upright.height)
         // Averaging MASK_STEP blocks keeps the copy small and turns the hard mask edge into a soft ramp,
         // so the traced outline runs smooth instead of in pixel stairs.
-        val full = ByteBufferExtractor.extract(image).order(ByteOrder.nativeOrder()).asFloatBuffer()
+        val bytes = ByteBufferExtractor.extract(image).order(ByteOrder.nativeOrder())
+        val floats = bytes.asFloatBuffer()
+        // The vivo's GPU delegate returns RGBA bytes (mask in alpha) under a float label; the CPU path gives floats.
+        // shortcut: sniffed from the values, since the image's format says float either way; drop if MediaPipe fixes it.
+        val rgba = (0 until floats.limit() step 97).any { val f = floats.get(it); f.isNaN() || f < -0.01f || f > 1.01f }
+        fun at(i: Int) = if (rgba) (bytes.get(i * 4 + 3).toInt() and 0xFF) / 255f else floats.get(i)
         val w = image.width / MASK_STEP
         val h = image.height / MASK_STEP
         val mask = FloatArray(w * h)
         for (y in 0 until h * MASK_STEP) for (x in 0 until w * MASK_STEP) {
-            mask[(y / MASK_STEP) * w + x / MASK_STEP] += full.get(y * image.width + x)
+            mask[(y / MASK_STEP) * w + x / MASK_STEP] += at(y * image.width + x)
         }
         val area = (MASK_STEP * MASK_STEP).toFloat()
         val soft = FloatArray(w * h) { k ->
