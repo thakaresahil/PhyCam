@@ -50,12 +50,23 @@ class PoseDetector(context: Context) : AutoCloseable {
         if (pose == null) return PoseDetection(null, upright.width, upright.height)
         val image = result.segmentationMasks().orElse(null)?.firstOrNull()
             ?: return PoseDetection(pose, upright.width, upright.height)
-        // Every MASK_STEP-th pixel is plenty for an outline and keeps the copy small.
+        // Averaging MASK_STEP blocks keeps the copy small and turns the hard mask edge into a soft ramp,
+        // so the traced outline runs smooth instead of in pixel stairs.
         val full = ByteBufferExtractor.extract(image).order(ByteOrder.nativeOrder()).asFloatBuffer()
         val w = image.width / MASK_STEP
         val h = image.height / MASK_STEP
-        val mask = FloatArray(w * h) { k -> full.get((k / w) * MASK_STEP * image.width + (k % w) * MASK_STEP) }
-        return PoseDetection(pose, upright.width, upright.height, mask, w, h)
+        val mask = FloatArray(w * h)
+        for (y in 0 until h * MASK_STEP) for (x in 0 until w * MASK_STEP) {
+            mask[(y / MASK_STEP) * w + x / MASK_STEP] += full.get(y * image.width + x)
+        }
+        val area = (MASK_STEP * MASK_STEP).toFloat()
+        val soft = FloatArray(w * h) { k ->
+            val (cx, cy) = k % w to k / w
+            var sum = 0f
+            for (dy in -1..1) for (dx in -1..1) sum += mask[(cy + dy).coerceIn(0, h - 1) * w + (cx + dx).coerceIn(0, w - 1)]
+            sum / (9 * area)
+        }
+        return PoseDetection(pose, upright.width, upright.height, soft, w, h)
     }
 
     override fun close() = landmarker.close()
