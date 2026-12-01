@@ -8,6 +8,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.foundation.layout.Spacer
+import android.content.Intent
 import androidx.compose.material3.Icon
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
@@ -155,6 +158,38 @@ fun ReviewScreen(
         }
     }
 
+    val edited = recipe != Relight.OFF || look != LookPreset.NATURAL
+    var sharing by remember { mutableStateOf(false) }
+    // The edit a share already saved, so Save afterwards does not write a second identical copy.
+    val editKey = listOf(recipe, look, strength, puck)
+    var savedEdit by remember { mutableStateOf<List<Any>?>(null) }
+
+    /**
+     * Writes the edited copy (relight, then the look) next to the original, with its recipe, and calls
+     * [then] on the main thread with the copy, or null if it failed. False if the photo is not ready yet.
+     */
+    fun saveEdit(then: (Uri?) -> Unit): Boolean {
+        val m = maps ?: return false
+        val b = base ?: return false
+        val relighter = Relighter(recipe, m, light(b, m), strength, lut, aspect(b))
+        val made = EditRecipe(photo, look.name, recipe.name, strength, puck.x, puck.y)
+        val name = suffix(recipe, look)
+        val app = context.applicationContext
+        PendingPhotos.scope.launch {
+            val started = System.nanoTime()
+            val copy = saveEditedCopy(app, photo, name, relighter::apply)
+            if (copy != null) EditRecipe.save(app, copy, made)
+            UsageLog.event("edit_saved", "ok" to (copy != null), "ms" to (System.nanoTime() - started) / 1_000_000)
+            withContext(Dispatchers.Main) { then(copy) }
+        }
+        return true
+    }
+
+    fun share(uri: Uri) {
+        val send = Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        context.startActivity(Intent.createChooser(send, null))
+    }
+
     Box(modifier.fillMaxSize().background(Color.Black)) {
         val image = base
         if (image != null) {
@@ -205,7 +240,7 @@ fun ReviewScreen(
         }
         if (maps == null || (!gpu && shown == null)) CircularProgressIndicator(Modifier.align(Alignment.Center))
         // Close, and what is going on with the photo, in one row over the top of it.
-        Row(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.align(Alignment.TopStart).fillMaxWidth().statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(
                 Modifier.size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)).clickable {
                     UsageLog.event("review_done", "saved" to false, "via" to "close")
@@ -213,7 +248,8 @@ fun ReviewScreen(
                 }.semantics { contentDescription = t("Close") },
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Filled.Close, null, tint = Color.White) }
-            val status = listOfNotNull("Finishing…".takeIf { finishing }, "Drag to move the light".takeIf { recipe.puck && !original })
+            val status = listOfNotNull("Finishing…".takeIf { finishing }, "Preparing…".takeIf { sharing }, "Drag to move the light".takeIf { recipe.puck && !original })
+            Spacer(Modifier.weight(1f))
             for (text in status) {
                 Text(
                     t(text),
@@ -223,13 +259,28 @@ fun ReviewScreen(
                     modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
+            Spacer(Modifier.weight(1f))
+            // Shares what is on screen: the photo as shot, or with a light or look chosen, its edited copy (saved first).
+            val canShare = !finishing && !sharing
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)).clickable(enabled = canShare) {
+                    UsageLog.event("share", "edited" to edited)
+                    if (!edited) return@clickable share(photo)
+                    sharing = saveEdit { copy ->
+                        sharing = false
+                        if (copy != null) savedEdit = editKey
+                        if (copy != null) share(copy) else Toast.makeText(context, t("Couldn't share the photo"), Toast.LENGTH_SHORT).show()
+                    }
+                }.semantics { contentDescription = t("Share") },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.Share, null, tint = if (canShare) Color.White else Color.Gray) }
         }
 
         Column(
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            ReviewCard(notes, burst, frame, onPick = { i ->
+            ReviewCard(notes, burst, frame, modifier = Modifier.padding(horizontal = 16.dp), onPick = { i ->
                 if (i == frame || finishing) return@ReviewCard
                 UsageLog.event("burst_pick", "frame" to i, "best" to bestFrame)
                 frame = i
@@ -242,9 +293,10 @@ fun ReviewScreen(
                 }
             })
             if (recipe != Relight.OFF) {
-                Slider(value = strength, onValueChange = { strength = it }, modifier = Modifier.semantics { contentDescription = t("Light strength") })
+                Slider(value = strength, onValueChange = { strength = it }, modifier = Modifier.padding(horizontal = 16.dp).semantics { contentDescription = t("Light strength") })
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            // Edge to edge, so the row scrolls under the screen edge instead of being cut off inside the margin.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
                 for (option in Relight.entries) {
                     FilterChip(
                         selected = option == recipe,
@@ -258,33 +310,21 @@ fun ReviewScreen(
                     )
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 OutlinedButton(onClick = {
                     UsageLog.event("review_done", "saved" to false, "light" to recipe.name)
                     onDone()
                 }, modifier = Modifier.weight(1f)) { Text(t("Keep original")) }
                 Button(
-                    enabled = maps != null && !finishing,
+                    enabled = maps != null && !finishing && !sharing,
                     modifier = Modifier.weight(1f),
                     onClick = {
                         UsageLog.event("review_done", "saved" to true, "light" to recipe.name, "look" to look.name, "strength" to "%.2f".format(strength), "reedit" to (edit != null))
-                        if (recipe == Relight.OFF && look == LookPreset.NATURAL) return@Button onDone()
-                        val m = maps ?: return@Button
-                        val b = base ?: return@Button
-                        val relighter = Relighter(recipe, m, light(b, m), strength, lut, aspect(b))
-                        val made = EditRecipe(photo, look.name, recipe.name, strength, puck.x, puck.y)
-                        val app = context.applicationContext
+                        if (!edited || savedEdit == editKey) return@Button onDone()
                         // Saving a full-size edit takes seconds; it outlives this screen so the camera is back at once.
-                        PendingPhotos.scope.launch {
-                            val started = System.nanoTime()
-                            val copy = saveEditedCopy(app, photo, suffix(recipe, look), relighter::apply)
-                            if (copy != null) EditRecipe.save(app, copy, made)
-                            UsageLog.event("edit_saved", "ok" to (copy != null), "ms" to (System.nanoTime() - started) / 1_000_000)
-                            withContext(Dispatchers.Main) {
-                                Toast.makeText(app, t(if (copy != null) "Saved" else "Couldn't save the edited copy"), Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                        onDone()
+                        if (saveEdit { copy ->
+                                Toast.makeText(context.applicationContext, t(if (copy != null) "Saved" else "Couldn't save the edited copy"), Toast.LENGTH_SHORT).show()
+                            }) onDone()
                     },
                 ) { Text(t("Save")) }
             }

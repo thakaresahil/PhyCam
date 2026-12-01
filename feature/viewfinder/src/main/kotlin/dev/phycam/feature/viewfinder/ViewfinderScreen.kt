@@ -119,6 +119,8 @@ import dev.phycam.core.model.SensorState
 import dev.phycam.core.model.Stage
 import dev.phycam.core.model.StageStatus
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import dev.phycam.core.model.SessionFrame
@@ -162,10 +164,10 @@ private val HINDI = Locale.forLanguageTag("hi-IN")
 private const val RECORD_POSE_MS = 5_000L
 
 /** How much coaching to show: everything, only the level and crop warnings, or nothing. */
-internal enum class CoachMode(val label: String, val short: String) {
-    FULL("Coach: full", "Full"),
-    SUBTLE("Coach: subtle", "Subtle"),
-    OFF("Coach: off", "Off"),
+internal enum class CoachMode(val label: String, val short: String, val about: String) {
+    FULL("Coach: full", "Full", "Full coaching: every step"),
+    SUBTLE("Coach: subtle", "Subtle", "Subtle coaching: framing only"),
+    OFF("Coach: off", "Off", "Coaching off"),
     ;
 
     /** Placement needs the back camera: the selfie camera's height is the arm's, not a choice. */
@@ -324,8 +326,19 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
     var fusionProgress by remember { mutableStateOf<Float?>(null) }
     val pendingPhotos by PendingPhotos.uris.collectAsStateWithLifecycle()
 
+    // A short note in the status line, such as what a coach level does just after it is picked.
+    var notice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(notice) {
+        if (notice != null) {
+            delay(2_500)
+            notice = null
+        }
+    }
+    val blink = remember { Animatable(0f) }
+
     fun changeMode(next: CoachMode) {
         mode = next
+        notice = next.about
         UsageLog.event("coach_mode", "to" to next.name)
         prefs.edit().putString(Prefs.COACH_MODE, next.name).apply()
         coach = null
@@ -340,6 +353,10 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
     fun notesNow() = ReviewNotes.from(coach, faceLight?.pattern())
 
     fun takePhoto() {
+        scope.launch {
+            blink.snapTo(0.55f)
+            blink.animateTo(0f, tween(250))
+        }
         val chosenLook = look
         val chosenLight = light
         val notes = notesNow()
@@ -702,6 +719,21 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
     }
     // The preview is mirrored for selfies, so the lit side flips with it.
     val side = faceLight?.lightSide()?.let { if (front) (if (it == Edge.LEFT) "right" else "left") else it.name.lowercase() }
+    // With coaching on, say so when nobody is in frame (after a moment, so a missed frame does not flash it)
+    // and when every step is done, so it is clear the coach is waiting, or happy.
+    val personNow = detection?.pose != null
+    var searching by remember { mutableStateOf(false) }
+    LaunchedEffect(personNow, hot, mode) {
+        searching = false
+        if (!personNow && !hot && mode != CoachMode.OFF) {
+            delay(1_500)
+            searching = true
+        }
+    }
+    val ready = personNow && coach?.let { c ->
+        val on = c.stages.values.filter { it != StageStatus.OFF }
+        c.active == null && on.isNotEmpty() && on.all { it == StageStatus.DONE }
+    } == true
     val lightNote = listOfNotNull(side?.let { t("Light from $it") }, golden?.let(::t)).joinToString(" · ").ifEmpty { null }
         .takeIf { mode == CoachMode.FULL }
 
@@ -740,16 +772,30 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
                 modifier = Modifier.fillMaxSize(),
             )
             Targets(coach, imageAspect, front, Modifier.fillMaxSize())
-            LightBadge(lightNote, Modifier.align(Alignment.TopStart).padding(top = 52.dp, start = 12.dp))
-            val run = promptRun
-            if (run != null) {
-                PromptCard(run, Modifier.align(Alignment.TopCenter).padding(top = 12.dp, start = 16.dp, end = 16.dp))
-            } else {
-                CuePill(
-                    score = coach?.matchScore,
-                    cue = if (hot) "Phone warm, coaching paused" else coach?.active?.cue,
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp, start = 16.dp, end = 16.dp),
-                )
+            // A short dark blink over the preview when the shutter fires (dark, so a selfie face is not lit by it).
+            if (blink.value > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = blink.value)))
+            // Everything the coach says sits in one column at the top: the status line, then the light note.
+            Column(
+                Modifier.align(Alignment.TopCenter).padding(top = 12.dp, start = 16.dp, end = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val run = promptRun
+                if (run != null) {
+                    PromptCard(run)
+                } else {
+                    val (status, tone) = when {
+                        hot -> "Phone warm, coaching paused" to Tone.COACH
+                        fusionProgress != null -> "Hold still" to Tone.COACH
+                        notice != null -> notice to Tone.INFO
+                        coach?.active != null -> coach?.active?.cue to Tone.COACH
+                        searching -> "Point at a person to start" to Tone.INFO
+                        ready -> "Looks good, take the photo" to Tone.GOOD
+                        else -> null to Tone.GOOD
+                    }
+                    CuePill(score = coach?.matchScore.takeIf { !hot }, cue = status, tone = tone)
+                }
+                LightBadge(lightNote)
             }
             camera?.let {
                 val hint = (coach?.active?.target as? Target.LensHint)?.zoom

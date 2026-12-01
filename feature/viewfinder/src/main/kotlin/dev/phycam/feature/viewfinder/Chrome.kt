@@ -178,6 +178,7 @@ internal fun StageDots(stages: Map<Stage, StageStatus>, intro: Boolean, onIntroS
         }
     }
     Box(modifier, contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             for ((stage, status) in stages) {
                 if (status == StageStatus.OFF) continue
@@ -189,11 +190,17 @@ internal fun StageDots(stages: Map<Stage, StageStatus>, intro: Boolean, onIntroS
                 }
                 // A 12 dp slot leaves the 5 dp gap between 7 dp dots, and a taller tap area.
                 Box(
-                    Modifier.size(width = 12.dp, height = 32.dp).clickable { tip = "${t(stageLabel(stage))}: ${t(status.name.lowercase())}" }
+                    Modifier.size(width = 12.dp, height = 22.dp).clickable { tip = "${t(stageLabel(stage))}: ${t(status.name.lowercase())}" }
                         .semantics { contentDescription = "${t(stageLabel(stage))} ${t(status.name.lowercase())}" },
                     contentAlignment = Alignment.Center,
                 ) { Box(Modifier.size(size).clip(CircleShape).background(color)) }
             }
+        }
+        // The step being coached, named, so the dots read as progress; "Ready" once every step is done.
+        val on = stages.filterValues { it != StageStatus.OFF }
+        val label = on.entries.firstOrNull { it.value == StageStatus.ACTIVE }?.key?.let(::stageLabel)
+            ?: "Ready".takeIf { on.isNotEmpty() && on.values.all { it == StageStatus.DONE } }
+        if (label != null) Text(t(label), color = if (label == "Ready") Good else Accent, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
         }
         tip?.let {
             Popup(alignment = Alignment.TopCenter, offset = IntOffset(0, with(LocalDensity.current) { 34.dp.roundToPx() })) {
@@ -205,18 +212,21 @@ internal fun StageDots(stages: Map<Stage, StageStatus>, intro: Boolean, onIntroS
 
 private const val INTRO_TIP = "The coach goes step by step: place, light, frame, pose, face"
 
-/** The single coaching line on the photo: an optional match score and at most one short cue. */
+/** How the status line reads: the coach asking for something, all good, or plain information. */
+internal enum class Tone(val color: Color) { COACH(Accent), GOOD(Good), INFO(Color(0xFFBBBBBB)) }
+
+/** The single status line on the photo: an optional match score and at most one short message. */
 @Composable
-internal fun CuePill(score: Float?, cue: String?, modifier: Modifier = Modifier) {
+internal fun CuePill(score: Float?, cue: String?, tone: Tone, modifier: Modifier = Modifier) {
     if (score == null && cue == null) return
     Row(
         modifier.clip(RoundedCornerShape(20.dp)).background(Color.Black.copy(alpha = 0.62f))
-            .border(1.dp, (if (cue == null) Good else Accent).copy(alpha = 0.5f), RoundedCornerShape(20.dp))
+            .border(1.dp, tone.color.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
             .padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(Modifier.size(10.dp).clip(CircleShape).background(if (cue == null) Good else Accent))
+        Box(Modifier.size(10.dp).clip(CircleShape).background(tone.color))
         if (score != null) Text("${(score * 100).toInt()}%", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         // A new cue fades in, so a change is noticed without the line jumping; two lines fit the longer ones.
         if (cue != null) AnimatedContent(cue, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "cue") {
@@ -231,6 +241,8 @@ internal fun LightBadge(text: String?, modifier: Modifier = Modifier) {
     if (text == null) return
     Text(
         text,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
         color = Color.White,
         fontSize = 11.sp,
         modifier = modifier.clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 10.dp, vertical = 4.dp),
