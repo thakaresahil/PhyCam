@@ -1,6 +1,7 @@
 package dev.phycam.core.coach
 
 import com.google.common.truth.Truth.assertThat
+import dev.phycam.core.model.BodyPart
 import dev.phycam.core.model.CueKind
 import dev.phycam.core.model.Stage
 import dev.phycam.testing.fixtures.Sessions
@@ -23,6 +24,16 @@ class ReplayTest {
 
         assertThat(cues.size).isGreaterThan(frames.size / 2)
         assertThat(cues.map { it.kind }.toSet()).containsExactly(CueKind.LEVEL)
+    }
+
+    @Test
+    fun `a straight standing leg reads straight despite the model's depth`() {
+        // Recorded on the vivo with the full pose model: a person standing about 2.5 m away, legs straight.
+        val standing = Sessions.load("standing_knee_foot_25s.txt").mapNotNull { it.pose?.landmarks }
+        val knees = standing.mapNotNull { Body(it, 0.75f).angle(BodyPart.LEFT_HIP, BodyPart.LEFT_KNEE, BodyPart.LEFT_ANKLE) }
+
+        assertThat(knees.size).isGreaterThan(300)
+        assertThat(knees.count { it > 165f }).isAtLeast(knees.size * 9 / 10)
     }
 
     @Test

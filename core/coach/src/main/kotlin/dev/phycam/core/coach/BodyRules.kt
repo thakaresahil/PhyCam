@@ -23,7 +23,6 @@ import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.hypot
-import kotlin.math.sqrt
 
 /**
  * A pose in frame-height units (x scaled by width / height) so angles and lengths are true to the
@@ -46,16 +45,17 @@ internal class Body(private val pose: List<Landmark>, private val aspect: Float)
             .takeIf { it > 0f }
 
     /**
-     * Angle at [b] between [a] and [c], 0 to 180 degrees; null when any of them is not seen. Uses the
-     * model's depth (same scale as x), so a knee or elbow bent toward the lens still reads as bent.
+     * Angle at [b] between [a] and [c] in the photo, 0 to 180 degrees; null when any of them is not seen.
+     * Flat on purpose: the model's depth puts ankles 0.15-0.25 behind the knees on a straight standing
+     * leg (vivo recording), which made straight legs read as bent at 95-135°.
      */
     fun angle(a: BodyPart, b: BodyPart, c: BodyPart): Float? {
         if (!seen(a, b, c)) return null
-        val u = floatArrayOf(x(a) - x(b), y(a) - y(b), (z(a) - z(b)) * aspect)
-        val v = floatArrayOf(x(c) - x(b), y(c) - y(b), (z(c) - z(b)) * aspect)
-        val lengths = sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]) * sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+        val (ux, uy) = x(a) - x(b) to y(a) - y(b)
+        val (vx, vy) = x(c) - x(b) to y(c) - y(b)
+        val lengths = hypot(ux, uy) * hypot(vx, vy)
         if (lengths == 0f) return 180f
-        return Math.toDegrees(acos(((u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / lengths).coerceIn(-1f, 1f)).toDouble()).toFloat()
+        return Math.toDegrees(acos(((ux * vx + uy * vy) / lengths).coerceIn(-1f, 1f)).toDouble()).toFloat()
     }
 
     /** Distance from [p] to the segment [a]–[b]. */
