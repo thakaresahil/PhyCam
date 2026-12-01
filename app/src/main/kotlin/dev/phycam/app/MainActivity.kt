@@ -20,6 +20,10 @@ import dev.phycam.core.perception.PerceptionHost
 import dev.phycam.core.ui.PhyCamTheme
 import dev.phycam.core.ui.Lang
 import dev.phycam.core.ui.Prefs
+import dev.phycam.core.ui.UsageLog
+import androidx.compose.runtime.LaunchedEffect
+import android.os.BatteryManager
+import android.os.PowerManager
 import dev.phycam.feature.gallery.GalleryScreen
 import dev.phycam.feature.onboarding.OnboardingScreen
 import dev.phycam.feature.review.ReviewScreen
@@ -50,6 +54,13 @@ class MainActivity : ComponentActivity() {
                 var review by remember { mutableStateOf<Review?>(null) }
                 var gallery by remember { mutableStateOf(false) }
                 val shot = review
+                val screen = when {
+                    !onboarded -> "intro"
+                    shot != null -> "review"
+                    gallery -> "gallery"
+                    else -> "camera"
+                }
+                LaunchedEffect(screen) { UsageLog.event("screen", "name" to screen) }
                 when {
                     !onboarded -> OnboardingScreen(onDone = { onboarded = true })
                     shot != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> ReviewScreen(
@@ -95,15 +106,24 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         PerceptionHost.onForeground()
+        UsageLog.event("foreground", *phoneState())
     }
 
     override fun onStop() {
         super.onStop()
         PerceptionHost.onBackground()
+        UsageLog.event("background", *phoneState())
     }
+
+    /** Battery percent and thermal status, for the usage log. */
+    private fun phoneState(): Array<Pair<String, Any?>> = arrayOf(
+        "battery" to getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
+        "heat" to if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) getSystemService(PowerManager::class.java).currentThermalStatus else null,
+    )
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        UsageLog.event("trim_memory", "level" to level)
         // Memory pressure while running or once cached; plain UI_HIDDEN waits for the 60 s release instead.
         if (level in ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW..ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL || level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
             PerceptionHost.releaseNow()

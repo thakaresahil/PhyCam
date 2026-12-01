@@ -1,6 +1,17 @@
 package dev.phycam.feature.review
 
 import dev.phycam.core.ui.t
+import dev.phycam.core.ui.UsageLog
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -111,6 +122,7 @@ fun ReviewScreen(
     BackHandler(onBack = onDone)
 
     LaunchedEffect(photo, finishing, frameWrites) {
+        val started = System.nanoTime()
         withContext(Dispatchers.Default) {
             val bitmap = loadPhoto(context, photo, maxSide = PREVIEW_SIDE)
             base = bitmap
@@ -124,6 +136,7 @@ fun ReviewScreen(
             puck = if (edit != null) Offset(edit.puckX, edit.puckY) else initialLight.defaultPuck(built.face, aspect(bitmap)).let { Offset(it.first, it.second) }
             maps = built
         }
+        UsageLog.event("review_ready", "ms" to (System.nanoTime() - started) / 1_000_000, "face" to (maps?.face != null), "finishing" to finishing)
     }
     val preview = remember(base, maps, lut) {
         val b = base
@@ -191,11 +204,25 @@ fun ReviewScreen(
             }
         }
         if (maps == null || (!gpu && shown == null)) CircularProgressIndicator(Modifier.align(Alignment.Center))
-        if (finishing) {
-            Text(t("Finishing…"), color = Color.White, modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(16.dp))
-        }
-        if (recipe.puck) {
-            Text(t("Drag to move the light"), color = Color.White, modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(16.dp))
+        // Close, and what is going on with the photo, in one row over the top of it.
+        Row(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)).clickable {
+                    UsageLog.event("review_done", "saved" to false, "via" to "close")
+                    onDone()
+                }.semantics { contentDescription = t("Close") },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.Close, null, tint = Color.White) }
+            val status = listOfNotNull("Finishing…".takeIf { finishing }, "Drag to move the light".takeIf { recipe.puck && !original })
+            for (text in status) {
+                Text(
+                    t(text),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
         }
 
         Column(
@@ -204,11 +231,13 @@ fun ReviewScreen(
         ) {
             ReviewCard(notes, burst, frame, onPick = { i ->
                 if (i == frame || finishing) return@ReviewCard
+                UsageLog.event("burst_pick", "frame" to i, "best" to bestFrame)
                 frame = i
                 scope.launch {
                     val ok = withContext(Dispatchers.IO) {
                         runCatching { context.contentResolver.openOutputStream(photo, "wt")!!.use { out -> burst[i].inputStream().use { it.copyTo(out) } } }.isSuccess
                     }
+                    if (!ok) UsageLog.event("error", "where" to "burst_pick")
                     if (ok) frameWrites++ else Toast.makeText(context, t("Couldn't switch frames"), Toast.LENGTH_SHORT).show()
                 }
             })
@@ -221,6 +250,7 @@ fun ReviewScreen(
                         selected = option == recipe,
                         onClick = {
                             recipe = option
+                            UsageLog.event("review_light", "picked" to option.name)
                             val b = base
                             if (b != null) puck = option.defaultPuck(maps?.face, aspect(b)).let { Offset(it.first, it.second) }
                         },
@@ -229,11 +259,15 @@ fun ReviewScreen(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = onDone, modifier = Modifier.weight(1f)) { Text(t("Keep original")) }
+                OutlinedButton(onClick = {
+                    UsageLog.event("review_done", "saved" to false, "light" to recipe.name)
+                    onDone()
+                }, modifier = Modifier.weight(1f)) { Text(t("Keep original")) }
                 Button(
                     enabled = maps != null && !finishing,
                     modifier = Modifier.weight(1f),
                     onClick = {
+                        UsageLog.event("review_done", "saved" to true, "light" to recipe.name, "look" to look.name, "strength" to "%.2f".format(strength), "reedit" to (edit != null))
                         if (recipe == Relight.OFF && look == LookPreset.NATURAL) return@Button onDone()
                         val m = maps ?: return@Button
                         val b = base ?: return@Button
@@ -242,8 +276,10 @@ fun ReviewScreen(
                         val app = context.applicationContext
                         // Saving a full-size edit takes seconds; it outlives this screen so the camera is back at once.
                         PendingPhotos.scope.launch {
+                            val started = System.nanoTime()
                             val copy = saveEditedCopy(app, photo, suffix(recipe, look), relighter::apply)
                             if (copy != null) EditRecipe.save(app, copy, made)
+                            UsageLog.event("edit_saved", "ok" to (copy != null), "ms" to (System.nanoTime() - started) / 1_000_000)
                             withContext(Dispatchers.Main) {
                                 Toast.makeText(app, t(if (copy != null) "Saved" else "Couldn't save the edited copy"), Toast.LENGTH_SHORT).show()
                             }

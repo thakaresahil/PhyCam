@@ -9,6 +9,7 @@ android {
 
 dependencies {
     implementation(project(":core:ui"))
+    implementation(libs.androidx.compose.material.icons.core)
     implementation(project(":core:look"))
     implementation(project(":core:gallery"))
     implementation(project(":core:perception"))

@@ -1,6 +1,13 @@
 package dev.phycam.feature.gallery
 
 import dev.phycam.core.ui.t
+import dev.phycam.core.ui.UsageLog
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Icon
 import android.content.ContentUris
 import android.database.ContentObserver
 import android.os.Handler
@@ -80,14 +87,26 @@ fun GalleryScreen(onOpen: (Uri) -> Unit, onBack: () -> Unit, modifier: Modifier 
         }
     }
     Column(modifier.fillMaxSize().background(Color(0xFF0A0A0A)).statusBarsPadding()) {
-        Text(t("Photos"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp))
         val list = photos
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onBack).semantics { contentDescription = t("Back") },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Color.White) }
+            Text(t("Photos"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp))
+            if (!list.isNullOrEmpty()) Text("  ${list.size}", color = Color(0xFF888888), fontSize = 16.sp)
+        }
         if (list != null && list.isEmpty()) {
-            Text(t("No photos yet"), color = Color(0xFFAAAAAA), modifier = Modifier.padding(16.dp))
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(t("No photos yet"), color = Color(0xFFAAAAAA), fontSize = 16.sp)
+            }
         }
         LazyVerticalGrid(GridCells.Fixed(3), contentPadding = PaddingValues(2.dp)) {
             items(list.orEmpty(), key = { it.toString() }) { uri ->
-                Thumb(uri, ContentUris.parseId(uri) in edited, onClick = { onOpen(uri) })
+                Thumb(uri, ContentUris.parseId(uri) in edited, onClick = {
+                    UsageLog.event("gallery_open", "position" to list.orEmpty().indexOf(uri), "of" to list?.size)
+                    onOpen(uri)
+                })
             }
         }
     }
@@ -101,7 +120,7 @@ private fun Thumb(uri: Uri, edited: Boolean, onClick: () -> Unit) {
         value = withContext(Dispatchers.IO) { runCatching { context.contentResolver.loadThumbnail(uri, Size(THUMB_PX, THUMB_PX), null) }.getOrNull() }
     }
     Box(
-        Modifier.padding(2.dp).aspectRatio(1f).background(Color(0xFF1D1D1D)).clickable(onClick = onClick)
+        Modifier.padding(2.dp).aspectRatio(1f).clip(RoundedCornerShape(4.dp)).background(Color(0xFF1D1D1D)).clickable(onClick = onClick)
             .semantics { contentDescription = t(if (edited) "Edited photo" else "Photo") },
     ) {
         thumb?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }

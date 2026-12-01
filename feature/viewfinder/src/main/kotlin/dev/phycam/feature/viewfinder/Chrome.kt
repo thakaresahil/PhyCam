@@ -27,7 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -64,6 +63,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.phycam.core.look.LookPreset
@@ -79,6 +79,18 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.window.Popup
 import dev.phycam.core.poselib.PoseTemplate
 import dev.phycam.core.ui.t
+import dev.phycam.core.ui.UsageLog
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -94,6 +106,9 @@ internal enum class TrayTab { POSE, LOOK, LIGHT }
 private val VolumeOn = icon("M3,9v6h4l5,5V4L7,9H3zM16.5,12c0,-1.77 -1.02,-3.29 -2.5,-4.03v8.05c1.48,-0.73 2.5,-2.25 2.5,-4.02zM14,3.23v2.06c2.89,0.86 5,3.54 5,6.71s-2.11,5.85 -5,6.71v2.06c4.01,-0.91 7,-4.49 7,-8.77s-2.99,-7.86 -7,-8.77z")
 private val VolumeOff = icon("M16.5,12c0,-1.77 -1.02,-3.29 -2.5,-4.03v2.21l2.45,2.45c0.03,-0.2 0.05,-0.41 0.05,-0.63zM19,12c0,0.94 -0.2,1.82 -0.54,2.64l1.51,1.51C20.63,14.91 21,13.5 21,12c0,-4.28 -2.99,-7.86 -7,-8.77v2.06c2.89,0.86 5,3.54 5,6.71zM4.27,3L3,4.27 7.73,9H3v6h4l5,5v-6.73l4.25,4.25c-0.67,0.52 -1.42,0.93 -2.25,1.18v2.06c1.38,-0.31 2.63,-0.95 3.69,-1.81L19.73,21 21,19.73l-9,-9L4.27,3zM12,4L9.91,6.09 12,8.18V4z")
 
+// Material "cameraswitch" (Apache 2.0): a camera inside two turning arrows.
+private val FlipCamera = icon("M16,7h-1l-1,-1h-4L9,7H8C6.9,7 6,7.9 6,9v6c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V9C18,7.9 17.1,7 16,7zM12,14c-1.1,0 -2,-0.9 -2,-2c0,-1.1 0.9,-2 2,-2s2,0.9 2,2C14,13.1 13.1,14 12,14zM8.57,0.51l4.48,4.48V2.04c4.72,0.47 8.48,4.23 8.95,8.95c0,0 2,0 2,0C23.34,3.02 15.49,-0.72 8.57,0.51zM10.95,21.96C6.23,21.49 2.47,17.73 2,13.01c0,0 -2,0 -2,0c0.66,7.97 8.51,11.71 15.43,10.48l-4.48,-4.48V21.96z")
+
 private fun icon(pathData: String) = ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
     .addPath(addPathNodes(pathData), fill = SolidColor(Color.White))
     .build()
@@ -101,7 +116,7 @@ private fun icon(pathData: String) = ImageVector.Builder(defaultWidth = 24.dp, d
 @Composable
 private fun RoundIcon(image: ImageVector, description: String, tint: Color = Color.White, background: Color = Color.White.copy(alpha = 0.12f), onClick: () -> Unit) {
     Box(
-        Modifier.size(40.dp).clip(CircleShape).background(background).clickable(onClick = onClick).semantics { contentDescription = t(description) },
+        Modifier.size(44.dp).clip(CircleShape).background(background).clickable(onClick = onClick).semantics { contentDescription = t(description) },
         contentAlignment = Alignment.Center,
     ) { Icon(image, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp)) }
 }
@@ -195,13 +210,18 @@ private const val INTRO_TIP = "The coach goes step by step: place, light, frame,
 internal fun CuePill(score: Float?, cue: String?, modifier: Modifier = Modifier) {
     if (score == null && cue == null) return
     Row(
-        modifier.clip(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 14.dp, vertical = 7.dp),
+        modifier.clip(RoundedCornerShape(20.dp)).background(Color.Black.copy(alpha = 0.62f))
+            .border(1.dp, (if (cue == null) Good else Accent).copy(alpha = 0.5f), RoundedCornerShape(20.dp))
+            .padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(if (cue == null) Good else Accent))
-        if (score != null) Text("${(score * 100).toInt()}%", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        if (cue != null) Text(t(cue), color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.size(10.dp).clip(CircleShape).background(if (cue == null) Good else Accent))
+        if (score != null) Text("${(score * 100).toInt()}%", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        // A new cue fades in, so a change is noticed without the line jumping; two lines fit the longer ones.
+        if (cue != null) AnimatedContent(cue, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "cue") {
+            Text(t(it), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -237,6 +257,7 @@ internal fun ZoomButtons(camera: Camera, hint: Float?, modifier: Modifier = Modi
                     .border(2.dp, if (hinted) Accent else Color.Transparent, CircleShape)
                     .clickable {
                         selected = step
+                        UsageLog.event("zoom", "to" to step, "hinted" to hinted)
                         camera.cameraControl.setZoomRatio(step)
                     },
                 contentAlignment = Alignment.Center,
@@ -264,19 +285,27 @@ internal fun Tray(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (each in TrayTab.entries) {
-                Text(
-                    t(each.name),
-                    color = if (each == tab) Accent else Color(0xFFAAAAAA),
-                    fontSize = 12.sp,
-                    letterSpacing = 1.sp,
-                    fontWeight = if (each == tab) FontWeight.Bold else FontWeight.Normal,
-                    modifier = Modifier.clickable { onTab(each) }.padding(4.dp),
-                )
+                val on = each == tab
+                // A 40 dp tall tab with an underline under the chosen one.
+                Column(
+                    Modifier.clip(RoundedCornerShape(8.dp)).clickable { onTab(each) }.height(40.dp).padding(horizontal = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        t(each.name),
+                        color = if (on) Accent else Color(0xFFAAAAAA),
+                        fontSize = 12.sp,
+                        letterSpacing = 1.sp,
+                        fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                    )
+                    Box(Modifier.padding(top = 4.dp).size(width = 18.dp, height = 2.dp).clip(RoundedCornerShape(1.dp)).background(if (on) Accent else Color.Transparent))
+                }
             }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             when (tab) {
                 TrayTab.POSE -> {
                     // Prompt leads the row: a spoken action and a burst, for natural shots.
@@ -299,15 +328,19 @@ internal fun Tray(
 @Composable
 private fun TrayCard(label: String, selected: Boolean, onClick: () -> Unit, picture: @Composable () -> Unit) {
     Column(
-        Modifier.size(width = 64.dp, height = 70.dp).clip(RoundedCornerShape(12.dp)).background(Card)
-            .border(2.dp, if (selected) Accent else Color.Transparent, RoundedCornerShape(12.dp))
+        Modifier.size(width = 76.dp, height = 80.dp).clip(RoundedCornerShape(14.dp)).background(if (selected) Accent.copy(alpha = 0.14f) else Card)
+            .border(2.dp, if (selected) Accent else Color.Transparent, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick).padding(4.dp)
             .semantics { contentDescription = t(label) },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceEvenly,
     ) {
-        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) { picture() }
-        Text(t(label), color = if (selected) Color.White else Color(0xFFCCCCCC), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) { picture() }
+        // Two short lines, so names like "Foot on wall" are not cut off.
+        Text(
+            t(label), color = if (selected) Color.White else Color(0xFFCCCCCC), fontSize = 11.sp, lineHeight = 12.sp,
+            maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -386,14 +419,22 @@ internal fun ShutterRow(
                     drawArc(Good, startAngle = -90f, sweepAngle = 360f * match, useCenter = false, style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round))
                 }
             }
+            // The button sinks while pressed and ticks when it fires, like a real shutter.
+            val press = remember { MutableInteractionSource() }
+            val pressed by press.collectIsPressedAsState()
+            val sink by animateFloatAsState(if (pressed) 0.88f else 1f, label = "shutter")
+            val haptics = LocalHapticFeedback.current
             Box(
-                Modifier.size(74.dp).border(4.dp, Color.White, CircleShape).padding(7.dp).clip(CircleShape)
-                    .background(if (enabled) Color.White else Color.Gray)
-                    .clickable(enabled = enabled, onClick = onShutter)
+                Modifier.size(74.dp).border(4.dp, if (enabled) Color.White else Color.Gray, CircleShape).padding(7.dp).scale(sink).clip(CircleShape)
+                    .background(if (enabled) Color.White else Color.Gray.copy(alpha = 0.5f))
+                    .clickable(press, indication = null, enabled = enabled) {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onShutter()
+                    }
                     .semantics { contentDescription = t("Take photo") },
             )
         }
-        RoundIcon(Icons.Filled.Refresh, if (front) "Switch to back camera" else "Switch to selfie camera", onClick = onFlip)
+        RoundIcon(FlipCamera, if (front) "Switch to back camera" else "Switch to selfie camera", onClick = onFlip)
     }
 }
 
@@ -455,11 +496,13 @@ internal fun SettingsSheet(
     deviceInfo: String?,
     captureMode: CaptureMode,
     onCaptureMode: (CaptureMode) -> Unit,
+    usageLog: Boolean,
+    onUsageLog: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF141414)) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(t("Coaching"), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Section("Coaching", first = true)
             SettingRow("Coach") {
                 SingleChoiceSegmentedButtonRow {
                     CoachMode.entries.forEachIndexed { i, m ->
@@ -471,9 +514,12 @@ internal fun SettingsSheet(
                     }
                 }
             }
+            Text(t("Steps the coach checks"), color = Color(0xFF888888), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
             for (stage in switchableStages) {
-                SettingRow("  ${t(stageLabel(stage))}") { Switch(stage in stagesOn, { onStage(stage, it) }, enabled = mode != CoachMode.OFF) }
+                SettingRow(stageLabel(stage)) { Switch(stage in stagesOn, { onStage(stage, it) }, enabled = mode != CoachMode.OFF) }
             }
+            SettingRow("Auto-capture when matched") { Switch(autoCapture, onAutoCapture) }
+            Section("Camera")
             SettingRow("Capture mode") {
                 SingleChoiceSegmentedButtonRow {
                     CaptureMode.entries.forEachIndexed { i, m ->
@@ -485,6 +531,8 @@ internal fun SettingsSheet(
                     }
                 }
             }
+            SettingRow("Grid") { Switch(grid, onGrid) }
+            Section("Voice and language")
             SettingRow("Voice cues") { Switch(voiceOn, onVoice) }
             SettingRow("Language") {
                 SingleChoiceSegmentedButtonRow {
@@ -493,11 +541,12 @@ internal fun SettingsSheet(
                     }
                 }
             }
-            SettingRow("Grid") { Switch(grid, onGrid) }
-            SettingRow("Auto-capture when matched") { Switch(autoCapture, onAutoCapture) }
+            Section("Help")
             SettingRow("Replay intro") {
-                Text(t("Show"), color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable(onClick = onReplayIntro).padding(8.dp))
+                Text(t("Show"), color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onReplayIntro).padding(horizontal = 12.dp, vertical = 8.dp))
             }
+            Section("Testing")
+            SettingRow("Usage log (taps, cues, heat; no photos)") { Switch(usageLog, onUsageLog) }
             if (perf != null) SettingRow("Performance readout (debug)") { Switch(perf, onPerf) }
             if (recording != null) {
                 SettingRow("Record session (debug)") { Switch(recording, { onRecording() }) }
@@ -511,9 +560,22 @@ internal fun SettingsSheet(
                     )
                 }
             }
-            if (deviceInfo != null) Text("Camera (debug)\n$deviceInfo", color = Color(0xFFAAAAAA), fontSize = 12.sp)
+            if (deviceInfo != null) Text("Camera (debug)\n$deviceInfo", color = Color(0xFFAAAAAA), fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
         }
     }
+}
+
+/** A small amber heading over a group of settings. */
+@Composable
+private fun Section(title: String, first: Boolean = false) {
+    Text(
+        t(title).uppercase(),
+        color = Accent,
+        fontSize = 11.sp,
+        letterSpacing = 1.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(top = if (first) 0.dp else 18.dp, bottom = 2.dp),
+    )
 }
 
 private fun stageLabel(stage: Stage) = when (stage) {

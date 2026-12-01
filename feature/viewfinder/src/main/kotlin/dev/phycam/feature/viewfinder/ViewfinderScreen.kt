@@ -132,6 +132,7 @@ import dev.phycam.core.perception.PerceptionHost
 import dev.phycam.core.model.Hindi
 import dev.phycam.core.ui.Lang
 import dev.phycam.core.ui.Prefs
+import dev.phycam.core.ui.UsageLog
 import dev.phycam.core.ui.t
 import kotlin.math.abs
 import dev.phycam.core.model.Landmark
@@ -310,6 +311,7 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
     var grid by remember { mutableStateOf(prefs.getBoolean(KEY_GRID, false)) }
     var autoCapture by remember { mutableStateOf(prefs.getBoolean(KEY_AUTO, false)) }
     var showSettings by remember { mutableStateOf(false) }
+    var usageLogOn by remember { mutableStateOf(UsageLog.on) }
     var profile by remember { mutableStateOf<DeviceProfile?>(null) }
     LaunchedEffect(Unit) { profile = DeviceProfile.load(context) }
     var captureMode by remember {
@@ -324,12 +326,14 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
 
     fun changeMode(next: CoachMode) {
         mode = next
+        UsageLog.event("coach_mode", "to" to next.name)
         prefs.edit().putString(Prefs.COACH_MODE, next.name).apply()
         coach = null
     }
 
     fun changeVoice(on: Boolean) {
         voiceOn = on
+        UsageLog.event("voice", "on" to on)
         prefs.edit().putBoolean(Prefs.VOICE, on).apply()
     }
 
@@ -341,6 +345,12 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
         val notes = notesNow()
         val cam = camera
         val cap = capture
+        val started = System.nanoTime()
+        fun ms() = (System.nanoTime() - started) / 1_000_000
+        UsageLog.event(
+            "shutter", "shot" to shot, "front" to front, "mode" to mode.name, "pose" to template?.id, "look" to chosenLook.name,
+            "light" to chosenLight.name, "match" to coach?.matchScore?.let { "%.2f".format(it) }, "cue" to coach?.active?.key, "heat" to heat,
+        )
         if (shot == Shot.FUSION && cam != null && cap != null) {
             if (fusionProgress != null || promptRun != null) return
             fusionProgress = 0f
@@ -349,6 +359,7 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
                 try {
                     bursting.set(true)
                     val uri = fusionShot(context, cap, scene) { p -> fusionProgress = p }
+                    UsageLog.event("capture", "shot" to "FUSION", "saved" to (uri != null), "ms" to ms())
                     if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         onCaptured(Captured(uri, chosenLook, chosenLight, notes))
                     } else {
@@ -356,6 +367,7 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
                     }
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
+                    UsageLog.event("error", "where" to "fusion", "type" to e.javaClass.simpleName)
                     Toast.makeText(context, t("Couldn't take the photo"), Toast.LENGTH_SHORT).show()
                 } finally {
                     bursting.set(false)
@@ -365,6 +377,7 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
             return
         }
         cap?.saveToGallery(context) { uri ->
+            UsageLog.event("capture", "shot" to shot, "saved" to (uri != null), "ms" to ms())
             if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 onCaptured(Captured(uri, chosenLook, chosenLight, notes))
             } else {
@@ -384,6 +397,8 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
         val chosenTemplate = template?.landmarks
         val notes = notesNow()
         promptRun = PromptRun(prompt)
+        UsageLog.event("prompt", "text" to prompt.screen, "pose" to template?.id)
+        val started = System.nanoTime()
         say(prompt.spoken, "prompt")
         scope.launch {
             try {
@@ -393,6 +408,7 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
                 val shots = cap.burst(context, BURST_SHOTS) { n -> promptRun = promptRun?.copy(shot = n) }
                 val best = withContext(Dispatchers.Default) { bestShot(shots, chosenTemplate, detect, detectFace) }
                 val uri = withContext(Dispatchers.IO) { saveJpeg(context, shots[best].file) }
+                UsageLog.event("capture", "shot" to "PROMPT_BURST", "frames" to shots.size, "best" to best, "saved" to (uri != null), "ms" to (System.nanoTime() - started) / 1_000_000)
                 if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     onCaptured(Captured(uri, chosenLook, chosenLight, notes, shots.map { it.file }, best))
                 } else {
@@ -400,6 +416,7 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                UsageLog.event("error", "where" to "burst", "type" to e.javaClass.simpleName)
                 Toast.makeText(context, t("Couldn't take the burst"), Toast.LENGTH_SHORT).show()
             } finally {
                 bursting.set(false)
@@ -418,6 +435,7 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
                 delay(TIMER_MS)
                 tone.startTone(ToneGenerator.TONE_PROP_BEEP, 200)
                 recorder.start()
+                UsageLog.event("joints_recording", "on" to true, "seconds" to RECORD_POSE_MS / 1000)
                 delay(RECORD_POSE_MS)
                 recorder.stop()
                 tone.startTone(ToneGenerator.TONE_PROP_BEEP2, 400)
@@ -459,6 +477,7 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
         }
         // Pausing or resuming rebinds the camera, so let a burst or Fusion shot finish first.
         snapshotFlow { promptRun == null && fusionProgress == null }.first { it }
+        if (pause != hot) UsageLog.event(if (pause) "coach_paused_heat" else "coach_resumed_heat", "heat" to heat)
         hot = pause
     }
     // No frames arrive while paused, so clear what the last one showed.
@@ -696,7 +715,10 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
                 dotsTip = false
                 prefs.edit().putBoolean(KEY_DOTS_TIP, true).apply()
             },
-            onSettings = { showSettings = true },
+            onSettings = {
+                UsageLog.event("settings", "open" to true)
+                showSettings = true
+            },
             onMode = { changeMode(CoachMode.entries[(mode.ordinal + 1) % CoachMode.entries.size]) },
             onVoice = { changeVoice(!voiceOn) },
         )
@@ -749,15 +771,27 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
         }
         Tray(
             tab = tab,
-            onTab = { tab = it },
+            onTab = {
+                UsageLog.event("tray_tab", "to" to it.name)
+                tab = it
+            },
             poses = suggestions,
             pose = template?.id,
-            onPose = { pickedId = if (pickedId == it) null else it },
+            onPose = {
+                pickedId = if (pickedId == it) null else it
+                UsageLog.event("pose", "picked" to pickedId)
+            },
             onPrompt = ::runPrompt,
             look = look,
-            onLook = { pickedLook = it },
+            onLook = {
+                UsageLog.event("look", "picked" to it.name)
+                pickedLook = it
+            },
             light = light,
-            onLight = { light = it },
+            onLight = {
+                UsageLog.event("light", "picked" to it.name)
+                light = it
+            },
             modifier = Modifier.padding(top = 14.dp),
         )
         ShutterRow(
@@ -765,9 +799,13 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
             // One Fusion merge at a time: each holds about 250 MB until it is done.
             enabled = capture != null && promptRun == null && fusionProgress == null && pendingPhotos.isEmpty(),
             onShutter = ::takePhoto,
-            onGallery = onGallery,
+            onGallery = {
+                UsageLog.event("tap", "target" to "photos")
+                onGallery()
+            },
             front = front,
             onFlip = {
+                UsageLog.event("flip", "to" to if (front) "back" else "front")
                 detection = null
                 coach = null
                 flippedAt = System.nanoTime()
@@ -785,6 +823,7 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
             stagesOn = stagesOn,
             onStage = { stage, on ->
                 stagesOn = if (on) stagesOn + stage else stagesOn - stage
+                UsageLog.event("setting", "stage" to stage.name, "on" to on)
                 prefs.edit().putStringSet(KEY_STAGES, stagesOn.map { it.name }.toSet()).apply()
                 coach = null
             },
@@ -793,6 +832,7 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
             language = if (Lang.hindi) "hi" else "en",
             onLanguage = {
                 Lang.set(context, it)
+                UsageLog.event("setting", "language" to it)
                 if (Lang.hindi && !hindiVoice()) Toast.makeText(context, t("Hindi voice not installed, speaking English"), Toast.LENGTH_LONG).show()
             },
             onReplayIntro = {
@@ -802,17 +842,20 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
             grid = grid,
             onGrid = {
                 grid = it
+                UsageLog.event("setting", "grid" to it)
                 prefs.edit().putBoolean(KEY_GRID, it).apply()
             },
             autoCapture = autoCapture,
             onAutoCapture = {
                 autoCapture = it
+                UsageLog.event("setting", "auto_capture" to it)
                 prefs.edit().putBoolean(KEY_AUTO, it).apply()
             },
             recording = recording.takeIf { debuggable },
             onRecording = {
                 if (recording) recorder.stop() else recorder.start()
                 recording = recorder.isRecording
+                UsageLog.event("joints_recording", "on" to recording)
             },
             onRecordPose = ::recordPose,
             perf = perfOn.takeIf { debuggable },
@@ -824,9 +867,19 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
             captureMode = captureMode,
             onCaptureMode = {
                 captureMode = it
+                UsageLog.event("setting", "capture_mode" to it.name)
                 prefs.edit().putString(KEY_CAPTURE, it.name).apply()
             },
-            onDismiss = { showSettings = false },
+            usageLog = usageLogOn,
+            onUsageLog = {
+                UsageLog.event("setting", "usage_log" to it)
+                UsageLog.set(context, it)
+                usageLogOn = it
+            },
+            onDismiss = {
+                UsageLog.event("settings", "open" to false)
+                showSettings = false
+            },
         )
     }
 
@@ -835,15 +888,33 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
     var lockedCount by remember { mutableIntStateOf(0) }
     val nowLocked = coach?.stages?.count { it.value == StageStatus.DONE } ?: 0
     LaunchedEffect(nowLocked) {
+        if (nowLocked != lockedCount) UsageLog.event("stages_done", "count" to nowLocked, "of" to coach?.stages?.count { it.value != StageStatus.OFF })
         if (nowLocked > lockedCount) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         lockedCount = nowLocked
+    }
+
+    // The cue on screen, logged as it changes (its key and English words).
+    val cueKey = if (hot) "heat.paused" else coach?.active?.key
+    LaunchedEffect(cueKey) {
+        UsageLog.event("cue", "key" to (cueKey ?: "none"), "stage" to coach?.active?.stage, "text" to coach?.active?.cue?.takeIf { !hot })
+    }
+    LaunchedEffect(heat) { UsageLog.event("heat", "level" to heat) }
+    LaunchedEffect(switchMs) { switchMs?.let { UsageLog.event("flip_time", "ms" to it) } }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000)
+            UsageLog.event("perf", "pose_ms" to inferenceMs, "heat" to heat, "coaching" to !hot, "mode" to mode.name, "front" to front)
+        }
     }
 
     // Auto-capture: one photo per well-held pose.
     val shutter = remember { AutoShutter() }
     LaunchedEffect(coach) {
         val score = coach?.matchScore.takeIf { autoCapture && mode == CoachMode.FULL && promptRun == null }
-        if (shutter.update(score, System.nanoTime(), face?.blinking == true)) takePhoto()
+        if (shutter.update(score, System.nanoTime(), face?.blinking == true)) {
+            UsageLog.event("auto_capture")
+            takePhoto()
+        }
     }
 }
 

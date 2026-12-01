@@ -18,6 +18,15 @@ the phone.
 ./gradlew installDebug         # install on a connected phone or emulator
 ```
 
+## Testing away from the computer
+
+The app keeps a usage log (taps, modes, captures, cues, heat, errors, timings; no photos or places) while
+Settings → Testing → Usage log is on. It is capped at two 1 MB files. Pull it when the phone is back on USB:
+
+```bash
+adb pull /sdcard/Android/data/dev.phycam/files/logs
+```
+
 ## Modules
 
 | Module | Purpose |
