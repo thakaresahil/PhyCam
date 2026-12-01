@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Viewfinder corners framing a person: the camera that coaches people. 108 dp canvas, art inside the 66 dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M31,41V35a4,4 0,0 1,4 -4h6M67,31h6a4,4 0,0 1,4 4v6M77,67v6a4,4 0,0 1,-4 4h-6M41,77h-6a4,4 0,0 1,-4 -4v-6"
+        android:strokeWidth="4.5"
+        android:strokeColor="#FFB300"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,47m-7.5,0a7.5,7.5 0,1 1,15 0a7.5,7.5 0,1 1,-15 0M40,71c0,-8.5 6.3,-13 14,-13s14,4.5 14,13v1.5H40Z" />
+    <path
+        android:fillColor="#4CAF50"
+        android:pathData="M69.5,45m-3.5,0a3.5,3.5 0,1 1,7 0a3.5,3.5 0,1 1,-7 0" />
+</vector>
