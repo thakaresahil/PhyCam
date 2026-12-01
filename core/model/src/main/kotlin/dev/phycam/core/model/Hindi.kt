@@ -36,6 +36,7 @@ object Hindi {
     private val WORDS = mapOf(
         // Hold and placement
         "Hold still" to "स्थिर रखें",
+        "Phone warm, coaching paused" to "फ़ोन गर्म, कोचिंग रुकी",
         "Hold the phone level" to "फ़ोन सीधा रखें",
         "Lower the phone a bit" to "फ़ोन थोड़ा नीचे करें",
         "Raise the phone a bit" to "फ़ोन थोड़ा ऊपर करें",

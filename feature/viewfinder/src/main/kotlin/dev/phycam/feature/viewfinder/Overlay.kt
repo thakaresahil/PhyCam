@@ -93,7 +93,8 @@ internal fun Overlay(
     target: List<Landmark>?,
     /** The target already placed against a prop; drawn instead of [target] when present. */
     propGhost: List<Landmark>?,
-    sensors: SensorState,
+    /** Read here, not by the caller, so a sensor tick redraws only the overlay. */
+    sensors: () -> SensorState,
     mirrored: Boolean,
     aspect: Float,
     showBody: Boolean,
@@ -101,6 +102,7 @@ internal fun Overlay(
     showGrid: Boolean,
     modifier: Modifier,
 ) {
+    val sensors = sensors()
     val isLevel = sensors.isUpright && levelRule.evaluate(sensors) == null
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(isLevel, showGuides) { if (isLevel && showGuides) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }

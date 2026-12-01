@@ -40,7 +40,7 @@ class ExposureStats {
  * Preview and analysis share the 4:3 aspect so analysis coordinates map straight onto the preview.
  * [shot] picks the still capture: an extension binding for HDR or NIGHT, zero-shutter-lag for Fusion
  * bursts, best quality (Ultra HDR on Android 14+ where offered) for Plain. [stats] gets each preview
- * frame's exposure.
+ * frame's exposure. With [analyze] false no analysis stream is bound, which saves the camera work.
  */
 @OptIn(ExperimentalCamera2Interop::class, ExperimentalZeroShutterLag::class)
 fun bindCamera(
@@ -51,6 +51,7 @@ fun bindCamera(
     previewView: PreviewView,
     analysisExecutor: Executor,
     analyzer: ImageAnalysis.Analyzer,
+    analyze: Boolean,
     stats: ExposureStats,
     onBound: (Camera, ImageCapture) -> Unit,
 ) {
@@ -107,7 +108,11 @@ fun bindCamera(
                 )
                 .build()
             provider.unbindAll()
-            val camera = provider.bindToLifecycle(lifecycleOwner, selector, preview, analysis, capture)
+            val camera = if (analyze) {
+                provider.bindToLifecycle(lifecycleOwner, selector, preview, analysis, capture)
+            } else {
+                provider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
+            }
             onBound(camera, capture)
         }
         val mode = shot.extensionMode()

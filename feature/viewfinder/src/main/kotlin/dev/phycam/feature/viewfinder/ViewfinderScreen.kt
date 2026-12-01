@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +69,7 @@ import dev.phycam.core.coach.placeGhostOnProp
 import dev.phycam.core.coach.Prop
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.phycam.core.coach.CoachEngine
@@ -151,6 +153,10 @@ private const val FACE_MIN_EYES = 0.04f
 /** Gyroscope speed (rad/s) under which the phone counts as held steady. */
 private const val STEADY = 0.1f
 private const val TIMER_MS = 5_000L
+private const val PAUSE_HEAT = 4 // PowerManager.THERMAL_STATUS_CRITICAL
+private const val WARM_HEAT = 3 // PowerManager.THERMAL_STATUS_SEVERE
+private const val WARM_PAUSE_MS = 3 * 60_000L
+private const val RESUME_HEAT = 2 // PowerManager.THERMAL_STATUS_MODERATE
 private val HINDI = Locale.forLanguageTag("hi-IN")
 private const val RECORD_POSE_MS = 5_000L
 
@@ -233,6 +239,8 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
     var inferenceMs by remember { mutableStateOf(0L) }
     var sceneInfo by remember { mutableStateOf("") }
     var heat by remember { mutableStateOf(0) }
+    // Coaching pauses at critical heat and comes back once the phone has cooled to moderate.
+    var hot by remember { mutableStateOf(false) }
     var lens by remember { mutableStateOf<LensState?>(null) }
     var camera by remember { mutableStateOf<Camera?>(null) }
     var capture by remember { mutableStateOf<ImageCapture?>(null) }
@@ -437,7 +445,32 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
     // Bind only once the device profile is known, so the first shot type is the right one.
     // shortcut: a change of shot (capture mode, or Auto's night switch on phones with extensions) rebinds and
     // restarts the models; split binding from model loading if that pause shows up in use.
-    if (profile != null) DisposableEffect(lifecycleOwner, front, shot) {
+    // Critical heat pauses coaching at once; severe heat after a few minutes, since it reaches critical
+    // within about five on the vivo. It resumes only at moderate, so it does not flip on and off.
+    LaunchedEffect(heat) {
+        val pause = when {
+            heat >= PAUSE_HEAT -> true
+            heat == WARM_HEAT -> {
+                if (!hot) delay(WARM_PAUSE_MS)
+                true
+            }
+            heat <= RESUME_HEAT -> false
+            else -> return@LaunchedEffect
+        }
+        // Pausing or resuming rebinds the camera, so let a burst or Fusion shot finish first.
+        snapshotFlow { promptRun == null && fusionProgress == null }.first { it }
+        hot = pause
+    }
+    // No frames arrive while paused, so clear what the last one showed.
+    LaunchedEffect(hot) {
+        if (hot) {
+            coach = null
+            detection = null
+            face = null
+            faceLight = null
+        }
+    }
+    if (profile != null) DisposableEffect(lifecycleOwner, front, shot, hot) {
         val boundFront = front
         // The models stay loaded app-wide on these two threads, so a camera flip does not reload them.
         val executor = PerceptionHost.poseThread
@@ -461,7 +494,10 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
         val thermal = AtomicInteger(0)
         val power = context.getSystemService(PowerManager::class.java)
         val thermalListener = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            PowerManager.OnThermalStatusChangedListener { thermal.set(it) }.also {
+            PowerManager.OnThermalStatusChangedListener {
+                thermal.set(it)
+                heat = it
+            }.also {
                 power.addThermalStatusListener(it)
             }
         } else {
@@ -469,6 +505,7 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
         }
         bindCamera(
             context, front, shot, lifecycleOwner, previewView, executor,
+            analyze = !hot,
             analyzer = { image ->
                 image.use {
                     if (closed.get() || bursting.get()) return@use
@@ -672,7 +709,7 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
                 detection = detection,
                 target = template?.landmarks.takeIf { mode == CoachMode.FULL },
                 propGhost = propGhost.takeIf { mode == CoachMode.FULL },
-                sensors = sensors,
+                sensors = { sensors },
                 mirrored = front,
                 aspect = imageAspect,
                 showBody = mode == CoachMode.FULL,
@@ -688,7 +725,7 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
             } else {
                 CuePill(
                     score = coach?.matchScore,
-                    cue = coach?.active?.cue,
+                    cue = if (hot) "Phone warm, coaching paused" else coach?.active?.cue,
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp, start = 16.dp, end = 16.dp),
                 )
             }
