@@ -39,12 +39,12 @@ class BodyRulesTest {
     }
 
     @Test
-    fun `square-on locked knees hear the knee first, then the turn`() {
+    fun `square-on with even weight hears the weight first, then the turn`() {
         val rules = BodyRules()
         fun cue(changes: Map<BodyPart, Landmark>) =
             rules.evaluate(CoachInput(pose(changes), 480, 640, Sensors.level, null, null, setOf(Stage.BODY), 0))?.single()?.cue
 
-        assertThat(cue(SQUARE + LOCKED)).isEqualTo("Soften one knee")
+        assertThat(cue(SQUARE + EVEN)).isEqualTo("Weight on your back foot")
         assertThat(cue(SQUARE)).isEqualTo("Turn your body slightly")
     }
 
@@ -83,12 +83,12 @@ class BodyRulesTest {
 
         private val SQUARE = mapOf(LEFT_SHOULDER to Landmark(0.68f, 0.3f), RIGHT_SHOULDER to Landmark(0.32f, 0.3f))
         private val LOCKED = mapOf(RIGHT_KNEE to Landmark(0.45f, 0.76f), RIGHT_ANKLE to Landmark(0.45f, 0.91f))
+        private val EVEN = LOCKED + mapOf(LEFT_HIP to Landmark(0.55f, 0.61f), RIGHT_HIP to Landmark(0.45f, 0.61f))
         private val STRAIGHT_ARMS = mapOf(LEFT_WRIST to Landmark(0.743f, 0.52f), RIGHT_WRIST to Landmark(0.30f, 0.545f))
 
         @JvmStatic
         fun cases() = listOf(
-            "body.knees.locked" to LOCKED,
-            "body.weight.even" to LOCKED + mapOf(LEFT_HIP to Landmark(0.55f, 0.61f), RIGHT_HIP to Landmark(0.45f, 0.61f)),
+            "body.weight.even" to EVEN,
             "body.seated.back" to mapOf(
                 LEFT_HIP to Landmark(0.55f, 0.6f), RIGHT_HIP to Landmark(0.45f, 0.6f),
                 LEFT_KNEE to Landmark(0.75f, 0.62f), RIGHT_KNEE to Landmark(0.73f, 0.63f),

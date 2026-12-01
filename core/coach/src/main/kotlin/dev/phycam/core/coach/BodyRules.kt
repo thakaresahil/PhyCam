@@ -81,15 +81,11 @@ private fun Body.eitherArm(test: Body.(BodyPart, BodyPart, BodyPart, BodyPart) -
 }
 
 /**
- * The general posing checks, legs up; the first that fails is the one to fix. No feet check: seen from the
- * front, feet together and a staggered stance differ less than the model's ankle noise (vivo, about 2.5 m).
+ * The general posing checks, legs up; the first that fails is the one to fix. No feet or soft-knee check: seen
+ * from the front, feet together vs staggered and a locked vs softened knee differ less than the model's
+ * noise (vivo recordings at about 2.5 m; a softened knee bends toward the lens).
  */
 internal val BODY_CHECKS = listOf(
-    BodyCheck("body.knees.locked", "Soften one knee", 0.5f) {
-        val l = angle(LEFT_HIP, LEFT_KNEE, LEFT_ANKLE)
-        val r = angle(RIGHT_HIP, RIGHT_KNEE, RIGHT_ANKLE)
-        if (l == null || r == null || seated) null else l > LOCKED_KNEE && r > LOCKED_KNEE
-    },
     BodyCheck("body.weight.even", "Weight on your back foot", 0.5f) {
         val l = angle(LEFT_HIP, LEFT_KNEE, LEFT_ANKLE)
         val r = angle(RIGHT_HIP, RIGHT_KNEE, RIGHT_ANKLE)
@@ -177,7 +173,6 @@ fun bodyPassRate(pose: List<Landmark>, aspect: Float): Float? {
 }
 
 private const val TEMPLATE_FIRST = 0.8f
-private const val LOCKED_KNEE = 172f
 private const val STRAIGHT_KNEE = 170f
 private const val LEVEL_HIPS = 3f
 private const val KNEES_FORWARD = 0.2f

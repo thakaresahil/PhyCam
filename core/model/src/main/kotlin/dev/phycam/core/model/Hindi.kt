@@ -86,7 +86,6 @@ object Hindi {
         "Straighten your right knee" to "दायाँ घुटना सीधा करें",
         "Bend your right knee" to "दायाँ घुटना मोड़ें",
         // Body
-        "Soften one knee" to "एक घुटना ढीला करें",
         "Weight on your back foot" to "वज़न पिछले पैर पर",
         "Sit on the front edge" to "किनारे पर आगे बैठें",
         "Turn your body slightly" to "शरीर थोड़ा मोड़ें",
