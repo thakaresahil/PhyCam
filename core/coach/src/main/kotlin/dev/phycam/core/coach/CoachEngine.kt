@@ -16,11 +16,14 @@ class CoachEngine(private val rules: List<Rule>) {
 
     fun update(input: CoachInput): CoachState {
         val now = input.nowNanos
+        var earlierShowing = false
         val shown = Stage.entries.associateWith { stage ->
             val stageRules = byStage[stage]
             if (stageRules == null || stage !in input.enabledStages) return@associateWith emptyList()
-            val found = if (input.pose == null) null else stageRules.mapNotNull { it.evaluate(input) }.takeIf { it.isNotEmpty() }?.flatten()
-            gates.getValue(stage).update(found, now)
+            // A later stage is not judged while an earlier one is coaching, so it cannot lock as "done"
+            // while, say, the subject is still walking back into place. It keeps a lock it already had.
+            val found = if (input.pose == null || earlierShowing) null else stageRules.mapNotNull { it.evaluate(input) }.takeIf { it.isNotEmpty() }?.flatten()
+            gates.getValue(stage).update(found, now).also { if (it.isNotEmpty()) earlierShowing = true }
         }
         val active = Stage.entries.firstNotNullOfOrNull { stage -> shown.getValue(stage).maxByOrNull { it.severity } }
         val stages = Stage.entries.associateWith { stage ->

@@ -36,6 +36,16 @@ class CoachEngineTest {
     }
 
     @Test
+    fun `a later stage cannot lock while an earlier one is coaching`() {
+        placement.findings = listOf(finding(Stage.PLACEMENT, "step back", 0.7f))
+        for (t in 0L..3000L step 100) at(t)
+        placement.findings = emptyList()
+        bodyRule.findings = listOf(finding(Stage.BODY, "knee", 0.5f))
+        at(3100)
+        assertThat(at(3600).active?.key).isEqualTo("knee")
+    }
+
+    @Test
     fun `a finding shows only after holding half a second`() {
         placement.findings = listOf(finding(Stage.PLACEMENT, "a", 0.5f))
         assertThat(at(0).active).isNull()
