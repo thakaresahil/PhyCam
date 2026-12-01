@@ -48,6 +48,17 @@ class FramingRulesTest {
     }
 
     @Test
+    fun `a cluttered background with a plain wall to one side asks the photographer to step`() {
+        // 60 × 60 grid: a plain wall on the left third, striped shelves everywhere else.
+        val n = 60
+        val labels = ByteArray(n * n) { if (it % n < n / 3) 0 else if ((it / n) % 2 == 0) 1 else 2 }
+        val scene = SceneGrid(n, n, labels, listOf("wall", "shelf", "book"))
+        // Stepping right brings the wall on the left in behind the subject.
+        assertThat(keys(half(), scene)).contains("Step right, cleaner background")
+        assertThat(keys(half(), SceneGrid(n, n, ByteArray(n * n), listOf("wall")))).isEmpty()
+    }
+
+    @Test
     fun `flat separation and busy edge`() {
         val light = FaceLight(Tone(0.5f, 0.5f, 0.5f), Tone(0.5f, 0.5f, 0.5f), 0.5f, 0.5f, 0.6f, 0.3f, face = 0.5f, ring = 0.52f, clipped = 0f)
         assertThat(keys(half(), light = light)).containsExactly("Step away from the wall")

@@ -63,8 +63,59 @@ class FramingRules : Rule {
                 val side = if (merger > (head.left + head.right) / 2) "right" else "left"
                 findings += Finding(stage, "framing.merger", 0.5f, "Step $side, pole behind head")
             }
+            cleanerSide(input.scene, pose)?.let { findings += Finding(stage, "framing.background", 0.3f, "Step $it, cleaner background") }
         }
         return findings
+    }
+
+    /**
+     * Which way the photographer should step so a plainer patch of background lands behind the subject,
+     * or null when the background behind them is already plain or neither side is clearly better.
+     * Stepping right brings what is now left of the subject in behind them, and the other way round.
+     */
+    private fun cleanerSide(scene: SceneGrid?, pose: List<Landmark>): String? {
+        scene ?: return null
+        val seen = pose.filterIndexed { i, _ -> pose.seen(BodyPart.entries[i]) }
+        if (seen.size < MIN_SEEN) return null
+        val left = seen.minOf { it.x }
+        val right = seen.maxOf { it.x }
+        val pad = (right - left) * BEHIND_PAD
+        val behind = Box(left - pad, seen.minOf { it.y }, right + pad, seen.maxOf { it.y })
+        val w = behind.right - behind.left
+        val here = clutter(scene, behind) ?: return null
+        if (here < CLUTTERED) return null
+        val toLeft = clutter(scene, behind.copy(left = behind.left - w, right = behind.left))
+        val toRight = clutter(scene, behind.copy(left = behind.right, right = behind.right + w))
+        val best = listOfNotNull(toLeft?.let { "right" to it }, toRight?.let { "left" to it }).minByOrNull { it.second } ?: return null
+        return best.first.takeIf { best.second < here * CLEANER }
+    }
+
+    /**
+     * Share of neighbouring background cells inside [box] whose labels differ: 0 for one plain surface,
+     * higher for a cluttered patch. People are skipped. Null when too little of [box] is in frame.
+     */
+    private fun clutter(scene: SceneGrid, box: Box): Float? {
+        val inFrame = (minOf(box.right, 1f) - maxOf(box.left, 0f)) / (box.right - box.left)
+        if (inFrame < MIN_IN_FRAME) return null
+        val person = scene.names.indexOf("person")
+        fun label(gx: Int, gy: Int) = scene.labels[gy * scene.width + gx].toInt() and 0xFF
+        val x0 = (maxOf(box.left, 0f) * scene.width).toInt()
+        val x1 = (minOf(box.right, 1f) * scene.width).toInt().coerceAtMost(scene.width - 1)
+        val y0 = (maxOf(box.top, 0f) * scene.height).toInt()
+        val y1 = (minOf(box.bottom, 1f) * scene.height).toInt().coerceAtMost(scene.height - 1)
+        var pairs = 0
+        var differ = 0
+        for (gy in y0 until y1) for (gx in x0 until x1) {
+            val l = label(gx, gy)
+            if (l == person) continue
+            for ((nx, ny) in listOf(gx + 1 to gy, gx to gy + 1)) {
+                val n = label(nx, ny)
+                if (n == person) continue
+                pairs++
+                if (n != l) differ++
+            }
+        }
+        return if (pairs < MIN_PAIRS) null else differ.toFloat() / pairs
     }
 
     /** Mean x of pole-like scene cells in the band just above the head, when they cover enough of it. */
@@ -91,6 +142,14 @@ class FramingRules : Rule {
         const val EYES_LOWEST = 0.42f
         const val BAND = 0.25f
         const val POLE_SHARE = 0.3f
+
+        // shortcut: clutter thresholds are first guesses on DeepLab's 129-cell grid; tune from recordings.
+        const val MIN_SEEN = 8
+        const val BEHIND_PAD = 0.3f
+        const val CLUTTERED = 0.06f
+        const val CLEANER = 0.5f
+        const val MIN_IN_FRAME = 0.6f
+        const val MIN_PAIRS = 200
     }
 }
 

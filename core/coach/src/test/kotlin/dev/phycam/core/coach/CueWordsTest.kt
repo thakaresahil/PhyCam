@@ -32,7 +32,7 @@ class CueWordsTest {
         "Relax your eyes", "Angle your shoulders slightly", "Move into the shade", "Tilt your face up slightly",
         "Turn to face the light", "Turn toward the light", "Turn off the room light", "Turn slightly toward the light",
         "Face the window a bit", "Walk a quarter turn left", "Walk a quarter turn right", "Less space above the head",
-        "Leave space above the head", "Tilt up a little", "Tilt down a little", "Step right, pole behind head",
+        "Leave space above the head", "Tilt up a little", "Tilt down a little", "Step right, pole behind head", "Step left, cleaner background",
         "Step away from the wall", "Busy edge on the bottom", "Hold still",
     )
 

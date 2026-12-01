@@ -25,6 +25,7 @@ object Hindi {
         Regex("Switch to (\\d+)×") to { g -> "${g[1]}× पर जाएं" },
         Regex("Busy edge on the (\\w+)") to { g -> "${part(g[1])} किनारे पर भीड़" },
         Regex("Step (left|right), pole behind head") to { g -> "${part(g[1])} हटें, सिर पीछे खंभा" },
+        Regex("Step (left|right), cleaner background") to { g -> "${part(g[1])} हटें, साफ़ पृष्ठभूमि" },
         Regex("Golden hour, (\\d+) min left") to { g -> "सुनहरा समय, ${g[1]} मिनट बाकी" },
         Regex("Golden hour in (\\d+) min") to { g -> "${g[1]} मिनट में सुनहरा समय" },
         Regex("Pose matched (\\d+)%") to { g -> "पोज़ ${g[1]}% मिला" },
