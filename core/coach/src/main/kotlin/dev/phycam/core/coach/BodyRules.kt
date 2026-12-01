@@ -80,14 +80,11 @@ private fun Body.eitherArm(test: Body.(BodyPart, BodyPart, BodyPart, BodyPart) -
     return judged.any { (s, e, w, h) -> test(s, e, w, h) }
 }
 
-/** The general posing checks, feet up; the first that fails is the one to fix. */
+/**
+ * The general posing checks, legs up; the first that fails is the one to fix. No feet check: seen from the
+ * front, feet together and a staggered stance differ less than the model's ankle noise (vivo, about 2.5 m).
+ */
 internal val BODY_CHECKS = listOf(
-    BodyCheck("body.feet.parallel", "Slide one foot slightly forward", 0.3f) {
-        // A natural stagger moves the front ankle only a few percent of the frame down, so judge it against the torso.
-        val torso = torso
-        if (!seen(LEFT_ANKLE, RIGHT_ANKLE) || torso == null) null
-        else abs(y(LEFT_ANKLE) - y(RIGHT_ANKLE)) < FEET_ROW * torso && abs(z(LEFT_ANKLE) - z(RIGHT_ANKLE)) < FEET_Z
-    },
     BodyCheck("body.knees.locked", "Soften one knee", 0.5f) {
         val l = angle(LEFT_HIP, LEFT_KNEE, LEFT_ANKLE)
         val r = angle(RIGHT_HIP, RIGHT_KNEE, RIGHT_ANKLE)
@@ -180,8 +177,6 @@ fun bodyPassRate(pose: List<Landmark>, aspect: Float): Float? {
 }
 
 private const val TEMPLATE_FIRST = 0.8f
-private const val FEET_ROW = 0.06f
-private const val FEET_Z = 0.05f
 private const val LOCKED_KNEE = 172f
 private const val STRAIGHT_KNEE = 170f
 private const val LEVEL_HIPS = 3f

@@ -87,7 +87,6 @@ class BodyRulesTest {
 
         @JvmStatic
         fun cases() = listOf(
-            "body.feet.parallel" to mapOf(RIGHT_ANKLE to Landmark(0.46f, 0.95f)),
             "body.knees.locked" to LOCKED,
             "body.weight.even" to LOCKED + mapOf(LEFT_HIP to Landmark(0.55f, 0.61f), RIGHT_HIP to Landmark(0.45f, 0.61f)),
             "body.seated.back" to mapOf(
