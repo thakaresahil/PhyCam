@@ -37,6 +37,14 @@ class ReplayTest {
     }
 
     @Test
+    fun `level hips in a photo held 14 degrees off level still read as even weight`() {
+        val frames = Sessions.load("standing_knee_foot_25s.txt").filter { it.pose != null }
+        val even = frames.count { f -> Body(f.pose!!.landmarks, 0.75f, f.sensors.rollDegrees).tilt(BodyPart.LEFT_HIP, BodyPart.RIGHT_HIP) < 3f }
+
+        assertThat(even).isAtLeast(frames.size * 8 / 10)
+    }
+
+    @Test
     fun `body rules settle on known cues without flicker`() {
         val engine = CoachEngine(listOf(BodyRules()))
         val shown = frames.map { f ->

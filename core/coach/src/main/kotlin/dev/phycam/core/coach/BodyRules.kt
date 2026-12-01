@@ -28,7 +28,7 @@ import kotlin.math.hypot
  * A pose in frame-height units (x scaled by width / height) so angles and lengths are true to the
  * photo. z is the model's raw depth, which the thresholds below are written in.
  */
-internal class Body(private val pose: List<Landmark>, private val aspect: Float) {
+internal class Body(private val pose: List<Landmark>, private val aspect: Float, private val rollDegrees: Float = 0f) {
     val seated = isSeated(pose)
 
     fun seen(vararg parts: BodyPart) = parts.all { pose.seen(it) }
@@ -56,6 +56,15 @@ internal class Body(private val pose: List<Landmark>, private val aspect: Float)
         val lengths = hypot(ux, uy) * hypot(vx, vy)
         if (lengths == 0f) return 180f
         return Math.toDegrees(acos(((ux * vx + uy * vy) / lengths).coerceIn(-1f, 1f)).toDouble()).toFloat()
+    }
+
+    /**
+     * How far the line from [a] to [b] leans from true level, 0 to 90 degrees. The phone's roll tilts the
+     * whole photo, so it is added back (checked on two vivo recordings held 12° and 14° off level).
+     */
+    fun tilt(a: BodyPart, b: BodyPart): Float {
+        val degrees = Math.toDegrees(atan2(y(a) - y(b), x(a) - x(b)).toDouble()).toFloat() + rollDegrees
+        return abs(((degrees % 180f) + 270f) % 180f - 90f)
     }
 
     /** Distance from [p] to the segment [a]–[b]. */
@@ -86,13 +95,9 @@ private fun Body.eitherArm(test: Body.(BodyPart, BodyPart, BodyPart, BodyPart) -
  * noise (vivo recordings at about 2.5 m; a softened knee bends toward the lens).
  */
 internal val BODY_CHECKS = listOf(
+    // Level hips mean the weight sits on both feet; knee angles cannot tell (see above).
     BodyCheck("body.weight.even", "Weight on your back foot", 0.5f) {
-        val l = angle(LEFT_HIP, LEFT_KNEE, LEFT_ANKLE)
-        val r = angle(RIGHT_HIP, RIGHT_KNEE, RIGHT_ANKLE)
-        if (l == null || r == null || seated) null else {
-            val tilt = Math.toDegrees(atan2(abs(y(LEFT_HIP) - y(RIGHT_HIP)), abs(x(LEFT_HIP) - x(RIGHT_HIP))).toDouble())
-            tilt < LEVEL_HIPS && l > STRAIGHT_KNEE && r > STRAIGHT_KNEE
-        }
+        if (!seen(LEFT_HIP, RIGHT_HIP, LEFT_KNEE, RIGHT_KNEE) || seated) null else tilt(LEFT_HIP, RIGHT_HIP) < LEVEL_HIPS
     },
     BodyCheck("body.seated.back", "Sit on the front edge", 0.5f) {
         val torso = torso
@@ -132,12 +137,10 @@ internal val BODY_CHECKS = listOf(
         eitherArm { s, e, w, _ -> z(w) - z(s) < AT_LENS_Z && dist(e, w) < FORESHORTENED * dist(s, e) }
     },
     BodyCheck("body.mirror", "Change one arm", 0.3f) {
-        val angles = listOf(
-            angle(LEFT_SHOULDER, LEFT_ELBOW, LEFT_WRIST), angle(RIGHT_SHOULDER, RIGHT_ELBOW, RIGHT_WRIST),
-            angle(LEFT_HIP, LEFT_KNEE, LEFT_ANKLE), angle(RIGHT_HIP, RIGHT_KNEE, RIGHT_ANKLE),
-        )
-        if (angles.any { it == null }) null
-        else abs(angles[0]!! - angles[1]!!) < MIRRORED && abs(angles[2]!! - angles[3]!!) < MIRRORED
+        // Arms only: two straight legs read up to 8-10° apart on the vivo, so legs cannot show symmetry.
+        val l = angle(LEFT_SHOULDER, LEFT_ELBOW, LEFT_WRIST)
+        val r = angle(RIGHT_SHOULDER, RIGHT_ELBOW, RIGHT_WRIST)
+        if (l == null || r == null) null else abs(l - r) < MIRRORED
     },
     BodyCheck("body.hands.hanging", "Give your hands a job", 0.3f) {
         val l = angle(LEFT_SHOULDER, LEFT_ELBOW, LEFT_WRIST)
@@ -159,7 +162,7 @@ class BodyRules(private val matcher: PoseMatcher = PoseMatcher()) : Rule {
         if (isCloseUp(pose)) return null
         val template = input.template
         if (template != null && (matcher.match(pose, template, input.aspect)?.score ?: 0f) < TEMPLATE_FIRST) return null
-        val body = Body(pose, input.aspect)
+        val body = Body(pose, input.aspect, input.sensors.rollDegrees)
         val failed = BODY_CHECKS.firstOrNull { it.fails(body) == true } ?: return emptyList()
         return listOf(Finding(stage, failed.key, failed.severity, failed.cue))
     }
@@ -173,7 +176,6 @@ fun bodyPassRate(pose: List<Landmark>, aspect: Float): Float? {
 }
 
 private const val TEMPLATE_FIRST = 0.8f
-private const val STRAIGHT_KNEE = 170f
 private const val LEVEL_HIPS = 3f
 private const val KNEES_FORWARD = 0.2f
 private const val LEAN_BACK = 15f
