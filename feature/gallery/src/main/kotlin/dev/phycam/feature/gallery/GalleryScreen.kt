@@ -20,7 +20,12 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Size
+import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.combinedClickable
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -60,13 +65,17 @@ import dev.phycam.core.gallery.EditRecipe
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** PhyCam's own photos, newest first, three to a row; edited copies carry an EDIT badge. */
+/** PhyCam's own photos, newest first, three to a row; edited copies carry an EDIT badge. Long press moves one to the bin. */
 @RequiresApi(Build.VERSION_CODES.Q)
 @Composable
 fun GalleryScreen(onOpen: (Uri) -> Unit, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     BackHandler(onBack = onBack)
     var photos by remember { mutableStateOf<List<Uri>?>(null) }
+    // The system asks before binning and the list reloads through the observer below.
+    val trash = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        UsageLog.event("photo_deleted", "done" to (it.resultCode == Activity.RESULT_OK))
+    }
     var edited by remember { mutableStateOf(emptySet<Long>()) }
     // Edits save in the background after the review closes; reload when MediaStore changes.
     var changes by remember { mutableIntStateOf(0) }
@@ -103,10 +112,20 @@ fun GalleryScreen(onOpen: (Uri) -> Unit, onBack: () -> Unit, modifier: Modifier 
         }
         LazyVerticalGrid(GridCells.Fixed(3), contentPadding = PaddingValues(2.dp)) {
             items(list.orEmpty(), key = { it.toString() }) { uri ->
-                Thumb(uri, ContentUris.parseId(uri) in edited, onClick = {
-                    UsageLog.event("gallery_open", "position" to list.orEmpty().indexOf(uri), "of" to list?.size)
-                    onOpen(uri)
-                })
+                Thumb(
+                    uri,
+                    ContentUris.parseId(uri) in edited,
+                    onClick = {
+                        UsageLog.event("gallery_open", "position" to list.orEmpty().indexOf(uri), "of" to list?.size)
+                        onOpen(uri)
+                    },
+                    // shortcut: no delete on Android 10, which lacks the bin request; add a delete with a RecoverableSecurityException retry if 10 users ask.
+                    onDelete = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        { trash.launch(IntentSenderRequest.Builder(MediaStore.createTrashRequest(context.contentResolver, listOf(uri), true).intentSender).build()) }
+                    } else {
+                        null
+                    },
+                )
             }
         }
     }
@@ -114,13 +133,14 @@ fun GalleryScreen(onOpen: (Uri) -> Unit, onBack: () -> Unit, modifier: Modifier 
 
 @RequiresApi(Build.VERSION_CODES.Q)
 @Composable
-private fun Thumb(uri: Uri, edited: Boolean, onClick: () -> Unit) {
+private fun Thumb(uri: Uri, edited: Boolean, onClick: () -> Unit, onDelete: (() -> Unit)?) {
     val context = LocalContext.current
     val thumb by produceState<Bitmap?>(null, uri) {
         value = withContext(Dispatchers.IO) { runCatching { context.contentResolver.loadThumbnail(uri, Size(THUMB_PX, THUMB_PX), null) }.getOrNull() }
     }
     Box(
-        Modifier.padding(2.dp).aspectRatio(1f).clip(RoundedCornerShape(4.dp)).background(Color(0xFF1D1D1D)).clickable(onClick = onClick)
+        Modifier.padding(2.dp).aspectRatio(1f).clip(RoundedCornerShape(4.dp)).background(Color(0xFF1D1D1D))
+            .combinedClickable(onLongClickLabel = onDelete?.let { t("Delete") }, onLongClick = onDelete, onClick = onClick)
             .semantics { contentDescription = t(if (edited) "Edited photo" else "Photo") },
     ) {
         thumb?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }

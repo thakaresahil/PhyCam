@@ -1,6 +1,7 @@
 package dev.phycam.core.ui
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -20,9 +21,10 @@ object UsageLog {
     private val time = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
     @Volatile private var file: File? = null
 
-    /** On by default, so a test build logs without a setting being found first. */
+    /** On by default in debug builds, so a test build logs without a setting being found first; off in release. */
     fun load(context: Context) {
-        set(context, Prefs.of(context).getBoolean(PREF, true))
+        val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        set(context, Prefs.of(context).getBoolean(PREF, debuggable))
     }
 
     fun set(context: Context, on: Boolean) {

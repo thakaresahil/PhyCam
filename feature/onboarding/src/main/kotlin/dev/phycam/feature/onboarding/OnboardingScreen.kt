@@ -92,11 +92,13 @@ fun OnboardingScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
                         Body(t("Point the camera at someone and PhyCam tells you, one step at a time, how to make the photo better."))
                     }
                     1 -> {
+                        OnPhone()
                         Title(t("The camera"))
                         Body(t("PhyCam needs the camera to see the scene and coach you. Photos and analysis stay on this phone."))
                     }
                     else -> {
                         Title(t("How much coaching?"))
+                        LevelTips(level)
                         for ((name, label, about) in levels) {
                             val on = name == level
                             Column(
@@ -145,6 +147,49 @@ fun OnboardingScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
                     else -> next()
                 }
             }) { Text(t(listOf("Next", "Allow camera", "Start")[pager.currentPage])) }
+        }
+    }
+}
+
+/** The app's camera that talks, drawn inside a phone: the coaching happens on the phone itself. */
+@Composable
+private fun OnPhone() = Canvas(Modifier.size(width = 120.dp, height = 180.dp)) {
+    val w = 3.dp.toPx()
+    val u = size.width / 12
+    val stroke = androidx.compose.ui.graphics.drawscope.Stroke(w)
+    drawRoundRect(Color(0xFF555555), topLeft = Offset(u, 0f), size = androidx.compose.ui.geometry.Size(10 * u, size.height), cornerRadius = androidx.compose.ui.geometry.CornerRadius(1.6f * u), style = stroke)
+    val mid = Offset(size.width / 2, size.height / 2)
+    drawRoundRect(Accent, topLeft = Offset(mid.x - 3.4f * u, mid.y - 2f * u), size = androidx.compose.ui.geometry.Size(6.8f * u, 4.6f * u), cornerRadius = androidx.compose.ui.geometry.CornerRadius(0.8f * u), style = stroke)
+    drawLine(Accent, Offset(mid.x - 1.4f * u, mid.y - 2f * u), Offset(mid.x - 0.8f * u, mid.y - 2.8f * u), w, StrokeCap.Round)
+    drawLine(Accent, Offset(mid.x - 0.8f * u, mid.y - 2.8f * u), Offset(mid.x + 0.8f * u, mid.y - 2.8f * u), w, StrokeCap.Round)
+    drawLine(Accent, Offset(mid.x + 0.8f * u, mid.y - 2.8f * u), Offset(mid.x + 1.4f * u, mid.y - 2f * u), w, StrokeCap.Round)
+    drawCircle(Color.White, radius = 1.3f * u, center = Offset(mid.x, mid.y + 0.3f * u), style = stroke)
+    // The coach's speech bubble on the camera's corner, as on the launcher icon.
+    val bubble = Offset(mid.x + 3.4f * u, mid.y - 3.2f * u)
+    drawCircle(Color(0xFF0A0A0A), radius = 1.7f * u, center = bubble)
+    drawCircle(Good, radius = 1.4f * u, center = bubble)
+    for (i in -1..1) drawCircle(Color.White, radius = 0.18f * u, center = Offset(bubble.x + i * 0.5f * u, bubble.y))
+}
+
+/** The tips each level would give on a typical shot, so the choice shows rather than tells. */
+@Composable
+private fun LevelTips(level: String) {
+    val tips = when (level) {
+        "FULL" -> listOf("Lower the phone a bit", "Don't crop at the knees", "Chin forward, then down")
+        "SUBTLE" -> listOf("Don't crop at the knees")
+        else -> emptyList()
+    }
+    // Fixed height, so the cards below do not jump when the level changes.
+    Column(Modifier.height(84.dp), verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
+        for (tip in tips) {
+            Row(
+                Modifier.clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.6f)).border(1.dp, Color(0xFF333333), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(Accent))
+                Text("  " + t(tip), color = Color.White, fontSize = 12.sp)
+            }
         }
     }
 }

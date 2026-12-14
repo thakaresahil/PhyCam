@@ -263,6 +263,7 @@ object Hindi {
         "Subtle coaching: framing only" to "हल्की कोचिंग: सिर्फ़ फ़्रेमिंग",
         "Coaching off" to "कोचिंग बंद",
         "Share" to "शेयर करें",
+        "Delete" to "हटाएं",
         "Preparing…" to "तैयार हो रहा है…",
         "Couldn't share the photo" to "फ़ोटो शेयर नहीं हो सकी",
         "Hold steady" to "स्थिर रखना",

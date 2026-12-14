@@ -322,7 +322,8 @@ private fun CameraWithOverlay(onCaptured: (Captured) -> Unit, onGallery: () -> U
     val exposure = remember { ExposureStats() }
     val darkScene = remember { DarkScene() }
     var dark by remember { mutableStateOf(false) }
-    val shot = chooseShot(captureMode, profile, front, dark)
+    // While coaching is paused for heat, drop Fusion's zero-shutter-lag ring buffer too, so the phone can cool.
+    val shot = chooseShot(captureMode, profile, front, dark).let { if (hot && it == Shot.FUSION) Shot.PLAIN else it }
     var fusionProgress by remember { mutableStateOf<Float?>(null) }
     val pendingPhotos by PendingPhotos.uris.collectAsStateWithLifecycle()
 
