@@ -7,6 +7,9 @@ build/
 local.properties
 *.keystore
 *.jks
+.env
+*.env
+secrets.properties
 
 # IDE
 .idea/
@@ -15,6 +18,17 @@ local.properties
 captures/
 .externalNativeBuild/
 .cxx/
+.vscode/
+.fleet/
+
+# Build artifacts and logs
+*.apk
+*.aab
+*.hprof
+*.log
 
 # OS
 .DS_Store
+Thumbs.db
+*~
+.directory
